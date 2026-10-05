@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { AlertTriangle, Clock, Eye, EyeOff, FileDown, FileWarning, Trash2, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowRight, Clock, Eye, EyeOff, FileDown, FileWarning, Trash2, Wallet } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { PatientAvatar } from "@/components/patient-avatar";
 
@@ -73,7 +73,7 @@ const statusStyles: Record<string, string> = {
   pendente: "bg-neutral-soft text-ink-muted",
   pago: "bg-success-soft text-success",
   atrasado: "bg-danger-soft text-danger",
-  cancelado: "bg-neutral-soft text-ink-faint",
+  cancelado: "bg-danger text-white",
 };
 
 const statusLabels: Record<string, string> = {
@@ -170,6 +170,7 @@ export default function FinanceiroPage() {
     // desativa, nunca apaga — ver DELETE em /api/patients/[id]), mas
     // dado antigo lançado direto no banco pode ficar órfão assim.
     const incomingSales = ((sData.entries ?? []) as Array<{
+      _id?: string;
       kind?: string;
       flow?: "entrada" | "saida";
       description?: string;
@@ -180,12 +181,14 @@ export default function FinanceiroPage() {
     }>)
       .filter((entry) => entry.kind === "sale" && entry.flow !== "saida")
       .map((entry) => ({
-        _id: `sale:${String(entry.createdAt ?? Math.random())}`,
+        // ID real da venda (não um valor sintético) — é o que deixa dar
+        // um link de volta pra ela em Vendas (ver FinanceDetailModal).
+        _id: entry._id ?? `sale:${String(entry.createdAt ?? Math.random())}`,
         amount: Number(entry.total ?? 0),
         method: "entrada",
         flow: "entrada",
         dueDate: entry.createdAt ?? new Date().toISOString(),
-        status: entry.status === "pendente" ? "pendente" : "pago",
+        status: entry.status === "pendente" ? "pendente" : entry.status === "cancelada" ? "cancelado" : "pago",
         patient: { _id: "sale-avulsa", name: entry.patientName ?? "Venda avulsa" },
         notes: entry.description ?? "Venda avulsa",
       } satisfies Payment));
@@ -600,7 +603,7 @@ export default function FinanceiroPage() {
                             <p className="mt-0.5 text-[10px] text-ink-faint">Vencimento: {new Date(p.dueDate).toLocaleDateString("pt-BR")}</p>
                           </div>
                           <div className="shrink-0 text-right">
-                            <p className="text-[1.35rem] font-semibold leading-none tracking-[-0.04em] text-ink tabular">{displayAmount(p.amount, showValues)}</p>
+                            <p className={`text-[1.35rem] font-semibold leading-none tracking-[-0.04em] tabular ${p.displayStatus === "cancelado" ? "line-through text-ink-faint" : "text-ink"}`}>{displayAmount(p.amount, showValues)}</p>
                             <span className={`mt-1.5 inline-flex rounded-full px-1.5 py-0.5 text-[9px] font-medium ${statusStyles[p.displayStatus]}`}>
                               {statusLabels[p.displayStatus]}
                             </span>
@@ -733,7 +736,7 @@ function FinanceDetailModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint">Valor</p>
-              <p className="mt-1 text-lg font-semibold text-ink tabular">{displayAmount(entry.amount, showValues)}</p>
+              <p className={`mt-1 text-lg font-semibold tabular ${entry.status === "cancelado" ? "line-through text-ink-faint" : "text-ink"}`}>{displayAmount(entry.amount, showValues)}</p>
             </div>
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint">Vencimento</p>
@@ -750,13 +753,12 @@ function FinanceDetailModal({
         </div>
 
         {entry.isSale && (
-          <button
-            type="button"
-            onClick={() => onClose()}
-            className="w-full rounded-xl bg-blue text-white px-3 py-2 text-sm font-medium transition-colors hover:brightness-95"
+          <Link
+            href={`/vendas?sale=${entry.id}`}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue text-white px-3 py-2 text-sm font-medium transition-colors hover:brightness-95"
           >
-            Fechar detalhe
-          </button>
+            Ver em Vendas <ArrowRight size={14} />
+          </Link>
         )}
       </div>
     </Modal>

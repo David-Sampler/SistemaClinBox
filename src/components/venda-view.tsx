@@ -7,6 +7,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Ban, ExternalLink, Minus, Plus, Search, ShoppingCart, ShoppingBag, Trash2, Stethoscope, Package, Wallet } from "lucide-react";
@@ -127,6 +128,23 @@ export function VendaView({ patients }: { patients: { id: string; name: string }
     loadSales();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [period]);
+
+  // Chegou aqui com "?sale=ID" (link "Ver em Vendas" do Financeiro, pra
+  // uma venda avulsa) — abre o modal de detalhe direto nessa venda, sem
+  // depender do filtro de período atual (ela pode ser de fora do mês).
+  const saleIdFromUrl = useSearchParams().get("sale");
+  useEffect(() => {
+    if (!saleIdFromUrl) return;
+    (async () => {
+      const res = await fetch("/api/sales/combined?limit=1000");
+      const data = await res.json();
+      const found = ((data.entries ?? []) as RevenueEntry[]).find(
+        (e) => e.kind === "sale" && e._id === saleIdFromUrl
+      );
+      if (found) setDetailEntry(found);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saleIdFromUrl]);
 
   async function loadCatalog() {
     setLoading(true);
