@@ -35,6 +35,9 @@ export interface IAppointment {
   type?: AppointmentType;
   procedure?: string;
   notes?: string;
+  // Quando a recepção mandou o lembrete de "consulta amanhã" pelo
+  // WhatsApp (tela Confirmar amanhã) — fica "enviado, aguardando".
+  reminderSentAt?: Date;
   createdBy: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -58,6 +61,7 @@ const AppointmentSchema = new Schema<IAppointment>(
     type: { type: String, enum: ["avaliacao", "retorno", "urgencia", "procedimento", "manutencao"] },
     procedure: { type: String, trim: true },
     notes: { type: String, trim: true },
+    reminderSentAt: { type: Date },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true }

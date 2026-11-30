@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import { Appointment } from "@/models/Appointment";
 import { appointmentSchema } from "@/lib/validators";
 import { requireSession } from "@/lib/api-auth";
+import { scheduleConflict } from "@/lib/schedule-check";
 
 // Rota de API da AGENDA: listar consultas com filtros (GET) e criar uma
 // nova consulta (POST), com verificação de conflito de horário do dentista.
@@ -44,6 +45,7 @@ export async function POST(req: NextRequest) {
   if (error) return error;
 
   const body = await req.json();
+  const force = body?.force === true;
   const parsed = appointmentSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
@@ -86,6 +88,14 @@ export async function POST(req: NextRequest) {
       { error: "Este dentista já possui um agendamento nesse horário" },
       { status: 409 }
     );
+  }
+
+  // Fora do horário da clínica, no almoço ou num bloqueio: AVISA (409 com
+  // code "BLOCKED") e a tela pergunta "marcar mesmo assim?" — reenviando
+  // com force: true (encaixe/urgência continuam possíveis).
+  if (!force) {
+    const reason = await scheduleConflict(parsed.data.dentist, start, end);
+    if (reason) return NextResponse.json({ error: reason, code: "BLOCKED" }, { status: 409 });
   }
 
   const appointment = await Appointment.create({

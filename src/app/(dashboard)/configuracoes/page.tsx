@@ -6,6 +6,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Building2, Check, Trash2, Upload } from "lucide-react";
+import { AgendaSettings } from "@/components/agenda-settings";
 
 export default function ConfiguracoesPage() {
   const { data: session } = useSession();
@@ -97,7 +98,7 @@ export default function ConfiguracoesPage() {
     <div className="space-y-6 max-w-2xl">
       <div>
         <h1 className="font-display text-2xl font-semibold text-ink">Configurações da clínica</h1>
-        <p className="text-ink-muted">Nome e logo exibidos no papel timbrado dos documentos impressos.</p>
+        <p className="text-ink-muted">Nome, logo e agenda da clínica.</p>
       </div>
 
       {loading ? (
@@ -166,6 +167,8 @@ export default function ConfiguracoesPage() {
           </form>
         </div>
       )}
+
+      <AgendaSettings />
     </div>
   );
 }

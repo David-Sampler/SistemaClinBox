@@ -7,13 +7,22 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ChevronLeft, ChevronRight, Clock3, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, Ban, CalendarCheck2, ChevronLeft, ChevronRight, Clock3, Pencil, Plus, Trash2, X } from "lucide-react";
 import { addDays, format, isSameDay, isToday, parseISO, startOfWeek } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { StatusBadge, isAppointmentOverdue } from "@/components/status-badge";
 import { PatientAvatar } from "@/components/patient-avatar";
 import { WhatsAppLink } from "@/components/whatsapp-link";
 import { Modal } from "@/components/modal";
+import { ScheduleBlockForm } from "@/components/schedule-block-form";
+import { ConfirmTomorrow } from "@/components/confirm-tomorrow";
+import {
+  closedSegmentsForDay,
+  gridHours,
+  type ClinicSchedule,
+  type ClosedSegment,
+  type ScheduleBlockDTO,
+} from "@/lib/clinic-schedule";
 
 type Appointment = {
   _id: string;
@@ -32,11 +41,9 @@ type Appointment = {
 type Dentist = { id: string; name: string };
 type View = "day" | "week";
 
-// Faixa de horário exibida na grade e altura (em px) de cada hora.
-const START_HOUR = 7;
-const END_HOUR = 20;
+// Altura (em px) de cada hora na grade. A faixa de horas exibida vem do
+// HORÁRIO DE FUNCIONAMENTO da clínica (Configurações → Agenda).
 const HOUR_PX = 60;
-const GRID_HEIGHT = (END_HOUR - START_HOUR) * HOUR_PX;
 
 const STATUS_FLOW: { value: string; label: string }[] = [
   { value: "agendado", label: "Agendado" },
@@ -82,8 +89,8 @@ function todayISO() {
 }
 
 // Converte um horário (Date) na posição vertical (em px) dentro da grade.
-function minutesToTop(date: Date) {
-  const minutes = (date.getHours() - START_HOUR) * 60 + date.getMinutes();
+function minutesToTop(date: Date, startHour: number) {
+  const minutes = (date.getHours() - startHour) * 60 + date.getMinutes();
   return (minutes / 60) * HOUR_PX;
 }
 
@@ -115,9 +122,11 @@ export function AgendaView({
   dentists,
   patients,
   autoOpenNew,
+  schedule,
 }: {
   dentists: Dentist[];
   patients: { id: string; name: string }[];
+  schedule: ClinicSchedule;
   // Abre o modal de "novo agendamento" já ao carregar — usado pelo atalho
   // "Novo agendamento" do painel inicial (/agenda?novo=1), que antes só
   // levava pra agenda e exigia mais um clique pra abrir o formulário.
@@ -152,6 +161,14 @@ export function AgendaView({
   // pra nunca abrir já em modo de edição de uma consulta diferente.
   const [editingSchedule, setEditingSchedule] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  // Bloqueios (férias, folga, feriado) do período visível + modais.
+  const [blocks, setBlocks] = useState<ScheduleBlockDTO[]>([]);
+  const [showBlockForm, setShowBlockForm] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [toConfirmCount, setToConfirmCount] = useState(0);
+
+  const { startHour, endHour } = gridHours(schedule);
+  const GRID_HEIGHT = (endHour - startHour) * HOUR_PX;
 
   const activeDate = followingToday ? todayISO() : date;
 
@@ -189,10 +206,15 @@ export function AgendaView({
     const params = new URLSearchParams({ from, to });
     if (dentistFilter) params.set("dentist", dentistFilter);
 
-    const res = await fetch(`/api/appointments?${params.toString()}`);
+    const [res, bRes] = await Promise.all([
+      fetch(`/api/appointments?${params.toString()}`),
+      fetch(`/api/schedule-blocks?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+    ]);
     const data = await res.json();
+    const bData = await bRes.json().catch(() => ({}));
     const list: Appointment[] = data.appointments ?? [];
     setAppointments(list);
+    setBlocks(bData.blocks ?? []);
     setLoading(false);
     return list;
   }
@@ -241,8 +263,8 @@ export function AgendaView({
     const rect = e.currentTarget.getBoundingClientRect();
     const offsetY = e.clientY - rect.top;
     const totalMinutes = (offsetY / HOUR_PX) * 60;
-    const snapped = Math.max(0, Math.min(Math.round(totalMinutes / 15) * 15, (END_HOUR - START_HOUR) * 60));
-    const hour = START_HOUR + Math.floor(snapped / 60);
+    const snapped = Math.max(0, Math.min(Math.round(totalMinutes / 15) * 15, (endHour - startHour) * 60));
+    const hour = startHour + Math.floor(snapped / 60);
     const minute = snapped % 60;
     return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
   }
@@ -268,15 +290,28 @@ export function AgendaView({
       procedure: form.get("procedure") || undefined,
     };
 
-    const res = await fetch("/api/appointments", {
+    let res = await fetch("/api/appointments", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
 
+    // Fora do horário / almoço / bloqueio: pergunta antes (encaixe é permitido).
+    if (res.status === 409) {
+      const data = await res.clone().json().catch(() => ({}));
+      if (data.code === "BLOCKED") {
+        if (!confirm(`${data.error}\n\nMarcar mesmo assim?`)) return;
+        res = await fetch("/api/appointments", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...payload, force: true }),
+        });
+      }
+    }
+
     if (!res.ok) {
       const data = await res.json();
-      setError(data.error || "Não foi possível agendar.");
+      setError(typeof data.error === "string" ? data.error : "Não foi possível agendar.");
       return;
     }
 
@@ -330,11 +365,23 @@ export function AgendaView({
       procedure: form.get("procedure") || undefined,
     };
 
-    const res = await fetch(`/api/appointments/${selected._id}`, {
+    let res = await fetch(`/api/appointments/${selected._id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+
+    if (res.status === 409) {
+      const data = await res.clone().json().catch(() => ({}));
+      if (data.code === "BLOCKED") {
+        if (!confirm(`${data.error}\n\nReagendar mesmo assim?`)) return;
+        res = await fetch(`/api/appointments/${selected._id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...payload, force: true }),
+        });
+      }
+    }
 
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -363,18 +410,24 @@ export function AgendaView({
   // Colunas da visão "Dia": só o dentista selecionado, ou todos.
   const dayColumns = dentistFilter ? dentists.filter((d) => d.id === dentistFilter) : dentists;
   const hours = useMemo(
-    () => Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i),
-    []
+    () => Array.from({ length: endHour - startHour }, (_, i) => startHour + i),
+    [startHour, endHour]
   );
   const viewingToday = isToday(parseISO(date));
-  const nowTop = minutesToTop(now);
+  const nowTop = minutesToTop(now, startHour);
   // Se hoje está visível na tela (seja a visão Dia nele, seja a semana
   // que contém hoje), mostra a etiqueta de horário atual na coluna da
   // esquerda — só entre o horário de início/fim exibido na grade.
   const todayVisibleInRange =
     (view === "day" ? viewingToday : weekDays.some((d) => isToday(d))) &&
-    now.getHours() >= START_HOUR &&
-    now.getHours() < END_HOUR;
+    now.getHours() >= startHour &&
+    now.getHours() < endHour;
+  // Semana: só os dias em que a clínica abre (ex.: esconde o domingo).
+  // (um dia fechado volta a aparecer se tiver consulta marcada — encaixe).
+  const visibleWeekDays = weekDays.filter(
+    (d) => schedule.days[d.getDay()]?.open || appointments.some((a) => isSameDay(new Date(a.start), d))
+  );
+  const segmentsFor = (day: Date) => closedSegmentsForDay(day, schedule, blocks, startHour * 60, endHour * 60);
 
   const periodLabel =
     view === "week"
@@ -438,6 +491,25 @@ export function AgendaView({
               {v === "day" ? "Dia" : "Semana"}
             </button>
           ))}
+        </div>
+
+        {/* Confirmar amanhã (WhatsApp) e bloquear horário */}
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <button
+            onClick={() => setShowConfirm(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-success-soft px-3 text-sm font-semibold text-success hover:brightness-95"
+          >
+            <CalendarCheck2 size={16} /> Confirmar amanhã
+            {toConfirmCount > 0 && (
+              <span className="rounded-full bg-success px-2 text-[12px] font-bold leading-5 text-white">{toConfirmCount}</span>
+            )}
+          </button>
+          <button
+            onClick={() => setShowBlockForm(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-surface-soft px-3 text-sm font-medium text-ink-muted hover:bg-surface hover:text-ink"
+          >
+            <Ban size={16} /> Bloquear horário
+          </button>
         </div>
 
         {/* No celular ocupa a linha toda: filtro estica, botão ao lado. */}
@@ -540,9 +612,13 @@ export function AgendaView({
                         }
                       >
                         <HourLines hours={hours} />
+                        <ClosedOverlay
+                          segments={segmentsFor(parseISO(activeDate)).filter((g) => !g.dentistId || g.dentistId === dentist.id)}
+                          startHour={startHour}
+                        />
                         {viewingToday && <NowLine top={nowTop} />}
                         {dentistAppointments.map((appt) => (
-                          <AppointmentBlock key={appt._id} appt={appt} onClick={() => setSelected(appt)} />
+                          <AppointmentBlock key={appt._id} appt={appt} onClick={() => setSelected(appt)} startHour={startHour} />
                         ))}
                       </div>
                     </div>
@@ -551,7 +627,7 @@ export function AgendaView({
               </div>
             ) : (
               <div className="flex flex-1 divide-x divide-line-soft min-w-0">
-                {weekDays.map((day) => {
+                {visibleWeekDays.map((day) => {
                   const dayISO = format(day, "yyyy-MM-dd");
                   const dayAppointments = appointments.filter((a) =>
                     isSameDay(new Date(a.start), day)
@@ -591,6 +667,10 @@ export function AgendaView({
                         onClick={(e) => openNewAppointment({ dayISO, time: clickPositionToTime(e) })}
                       >
                         <HourLines hours={hours} />
+                        <ClosedOverlay
+                          segments={segmentsFor(day).filter((g) => !g.dentistId || !dentistFilter || g.dentistId === dentistFilter)}
+                          startHour={startHour}
+                        />
                         {isTodayCol && <NowLine top={nowTop} />}
                         {lanes.map(({ appt, lane, laneCount }) => (
                           <AppointmentBlock
@@ -599,6 +679,7 @@ export function AgendaView({
                             onClick={() => setSelected(appt)}
                             lane={lane}
                             laneCount={laneCount}
+                            startHour={startHour}
                             compact
                           />
                         ))}
@@ -611,6 +692,31 @@ export function AgendaView({
           </div>
         )}
       </div>
+
+      {showBlockForm && (
+        <Modal onClose={() => setShowBlockForm(false)} title="Bloquear horário">
+          <ScheduleBlockForm
+            dentists={dentists}
+            onSaved={() => {
+              setShowBlockForm(false);
+              loadAppointments();
+            }}
+          />
+          <p className="mt-4 text-[13px] text-ink-faint">
+            Pra ver ou remover bloqueios e mudar o horário de funcionamento: Configurações → Agenda.
+          </p>
+        </Modal>
+      )}
+
+      {/* "Confirmar amanhã" fica montado (escondido) pra manter o contador do botão atualizado. */}
+      <ConfirmTomorrow
+        open={showConfirm}
+        onClose={() => {
+          setShowConfirm(false);
+          loadAppointments();
+        }}
+        onCount={setToConfirmCount}
+      />
 
       {/* Modal: novo agendamento */}
       {showForm && (
@@ -939,6 +1045,34 @@ function HourLines({ hours }: { hours: number[] }) {
   );
 }
 
+// Faixas LISTRADAS em cinza: fora do horário da clínica, almoço e
+// bloqueios (férias, folga, feriado). Não bloqueia o clique — clicar ainda
+// abre o formulário, e o sistema avisa antes de marcar ali.
+function ClosedOverlay({ segments, startHour }: { segments: ClosedSegment[]; startHour: number }) {
+  return (
+    <>
+      {segments.map((g, i) => {
+        const top = ((g.from - startHour * 60) / 60) * HOUR_PX;
+        const height = ((g.to - g.from) / 60) * HOUR_PX;
+        return (
+          <div
+            key={i}
+            aria-hidden
+            className="pointer-events-none absolute left-0 right-0 flex justify-center bg-[repeating-linear-gradient(135deg,color-mix(in_srgb,var(--ink)_7%,transparent)_0_6px,transparent_6px_12px)]"
+            style={{ top, height }}
+          >
+            {height >= 22 && (
+              <span className="mt-1 h-fit max-w-[95%] truncate rounded-md bg-surface/90 px-2 py-0.5 text-[12px] font-medium text-ink-muted">
+                {g.label}
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 // Linha vermelha marcando o horário atual, só aparece no dia de hoje.
 // A etiqueta com a hora exata fica só na coluna de horários (ver
 // NowTimeLabel) — repetir "17:04" em cada coluna de dentista/dia
@@ -972,16 +1106,18 @@ function AppointmentBlock({
   lane,
   laneCount,
   compact,
+  startHour,
 }: {
   appt: Appointment;
   onClick: () => void;
   lane?: number;
   laneCount?: number;
   compact?: boolean;
+  startHour: number;
 }) {
   const start = new Date(appt.start);
   const end = new Date(appt.end);
-  const top = minutesToTop(start);
+  const top = minutesToTop(start, startHour);
   const baseHeight = ((end.getTime() - start.getTime()) / 60000 / 60) * HOUR_PX;
   const height = Math.max(baseHeight, appt.procedure ? 72 : 32);
 

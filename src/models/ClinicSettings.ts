@@ -3,12 +3,16 @@
 // orçamento). Existe só UM documento dessa coleção (padrão "singleton"):
 // não tem paciente/dono, é uma configuração global da conta.
 import { Schema, model, models, Model, Types } from "mongoose";
+import type { ClinicSchedule } from "@/lib/clinic-schedule";
 
 export interface IClinicSettings {
   _id: Types.ObjectId;
   name: string;
   logoBlobUrl?: string;
   logoMimeType?: string;
+  // Horário de funcionamento da agenda (ver src/lib/clinic-schedule.ts).
+  // Vazio = padrão (seg–sáb 7h–20h, domingo fechado).
+  schedule?: ClinicSchedule;
   updatedBy?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -19,6 +23,17 @@ const ClinicSettingsSchema = new Schema<IClinicSettings>(
     name: { type: String, required: true, trim: true, default: "Minha Clínica" },
     logoBlobUrl: { type: String },
     logoMimeType: { type: String },
+    schedule: {
+      type: new Schema(
+        {
+          days: [{ open: Boolean, from: String, to: String, _id: false }],
+          lunchFrom: String,
+          lunchTo: String,
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true }
