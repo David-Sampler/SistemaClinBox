@@ -49,7 +49,7 @@ export function PatientTabs({
     { id: "anamnese", label: "Anamnese" },
     { id: "prontuario", label: "Prontuário" },
     { id: "documentos", label: "Documentos" },
-    { id: "emitir", label: "Atestados e receitas" },
+    { id: "emitir", label: "Atestados, receitas e termos" },
     { id: "financeiro", label: "Financeiro" },
     { id: "dados", label: "Dados" },
   ];
@@ -82,7 +82,7 @@ export function PatientTabs({
         {tab === "anamnese" && <AnamnesisForm patientId={patientId} medicalHistory={patient.medicalHistory} />}
         {tab === "prontuario" && <ClinicalRecords patientId={patientId} dentists={dentists} />}
         {tab === "documentos" && <PatientDocuments patientId={patientId} />}
-        {tab === "emitir" && <ClinicDocuments patientId={patientId} patientName={patient.name} dentists={dentists} />}
+        {tab === "emitir" && <ClinicDocuments patientId={patientId} patientName={patient.name} patientPhone={patient.phone} dentists={dentists} />}
         {tab === "financeiro" && <PatientFinance patientId={patientId} dentists={dentists} patientName={patient.name} patientPhone={patient.phone} />}
         {tab === "dados" && <PatientEditForm patient={patient} />}
       </div>

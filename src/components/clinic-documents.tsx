@@ -1,15 +1,19 @@
-// Aba de DOCUMENTOS CLÍNICOS de um paciente: emitir atestado, laudo,
-// declaração de comparecimento ou receita, e reimprimir os que já foram
-// emitidos antes. Cada tipo tem um texto inicial pronto (o dentista só
-// ajusta o que for preciso antes de imprimir).
+// Aba de DOCUMENTOS CLÍNICOS de um paciente ("Atestados, receitas e
+// termos"): emitir atestado, laudo, declaração de comparecimento ou
+// receita, e reimprimir os que já foram emitidos. TERMO (consentimento,
+// uso de imagem, LGPD) é o único que o PACIENTE assina: depois de criado,
+// a clínica escolhe "Assinar no tablet" ou "Enviar no WhatsApp" — ver
+// src/app/assinar/[token]/page.tsx.
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { FileText, Plus, Printer, Trash2, X } from "lucide-react";
+import { FileSignature, FileText, Plus, Printer, Tablet, Trash2, X } from "lucide-react";
 import { usePermission } from "@/components/permissions-provider";
+import { fillTermTemplate, TERM_TEMPLATES, type TermTemplateKey } from "@/lib/term-templates";
+import { toWhatsAppNumber } from "@/lib/phone";
 
-type DocType = "atestado" | "laudo" | "presenca" | "receita";
+type DocType = "atestado" | "laudo" | "presenca" | "receita" | "termo";
 
 type PrescriptionItem = { medication: string; dosage: string; instructions: string };
 
@@ -23,6 +27,9 @@ type ClinicDoc = {
   items?: PrescriptionItem[];
   issuedAt: string;
   dentist?: { _id: string; name: string; cro?: string };
+  title?: string; // termo
+  signature?: { signedAt: string; method: "tablet" | "link" }; // termo assinado
+  signTokenExpiresAt?: string; // termo com link enviado (aguardando)
 };
 
 const TYPE_LABELS: Record<DocType, string> = {
@@ -30,6 +37,7 @@ const TYPE_LABELS: Record<DocType, string> = {
   laudo: "Laudo",
   presenca: "Comparecimento",
   receita: "Receita",
+  termo: "Termo",
 };
 
 const TYPE_STYLES: Record<DocType, string> = {
@@ -37,6 +45,7 @@ const TYPE_STYLES: Record<DocType, string> = {
   laudo: "bg-tooth-plum-soft text-tooth-plum",
   presenca: "bg-blue-soft text-blue-strong",
   receita: "bg-success-soft text-success",
+  termo: "bg-blue-soft text-blue-strong",
 };
 
 // Códigos CID-10 mais usados em odontologia — sugestão pra agilizar (o
@@ -94,6 +103,7 @@ function templateFor(type: DocType, patientName: string): string {
     case "presenca":
       return `Declaro para os devidos fins que o(a) paciente ${patientName} compareceu a esta clínica odontológica na data e horário abaixo indicados para atendimento odontológico.`;
     case "receita":
+    case "termo":
       return "";
   }
 }
@@ -101,10 +111,12 @@ function templateFor(type: DocType, patientName: string): string {
 export function ClinicDocuments({
   patientId,
   patientName,
+  patientPhone,
   dentists,
 }: {
   patientId: string;
   patientName: string;
+  patientPhone?: string;
   dentists: { id: string; name: string }[];
 }) {
   // Emitir/excluir atestado, laudo, receita ou comparecimento é ação
@@ -119,11 +131,33 @@ export function ClinicDocuments({
   const [items, setItems] = useState<PrescriptionItem[]>([{ medication: "", dosage: "", instructions: "" }]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // ---- termo ----
+  const [termKey, setTermKey] = useState<TermTemplateKey>("tratamento");
+  const [procedure, setProcedure] = useState("");
+  const [dentistId, setDentistId] = useState("");
+  const [clinicName, setClinicName] = useState("a clínica");
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     loadDocuments();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [patientId]);
+
+  // Nome da clínica entra no texto dos termos de imagem/LGPD.
+  useEffect(() => {
+    fetch("/api/clinic-settings")
+      .then((r) => r.json())
+      .then((d) => {
+        const n = d.settings?.name;
+        if (n && n !== "Minha Clínica") setClinicName(n);
+      })
+      .catch(() => {});
+  }, []);
+
+  function termText(key: TermTemplateKey, proc: string, dentist: string) {
+    const prof = dentists.find((d) => d.id === dentist)?.name ?? "";
+    return fillTermTemplate(key, { paciente: patientName, profissional: prof, procedimento: proc, clinica: clinicName });
+  }
 
   async function loadDocuments() {
     setLoading(true);
@@ -135,7 +169,7 @@ export function ClinicDocuments({
 
   function changeType(t: DocType) {
     setType(t);
-    setContent(templateFor(t, patientName));
+    setContent(t === "termo" ? termText(termKey, procedure, dentistId) : templateFor(t, patientName));
   }
 
   function updateItem(index: number, field: keyof PrescriptionItem, value: string) {
@@ -161,7 +195,11 @@ export function ClinicDocuments({
       type,
     };
 
-    if (type === "receita") {
+    if (type === "termo") {
+      payload.title = TERM_TEMPLATES[termKey].title;
+      payload.procedure = procedure || undefined;
+      payload.content = content;
+    } else if (type === "receita") {
       payload.items = items
         .filter((it) => it.medication.trim())
         .map((it) => ({ medication: it.medication, dosage: it.dosage || undefined, instructions: it.instructions || undefined }));
@@ -195,8 +233,47 @@ export function ClinicDocuments({
     setShowForm(false);
     setItems([{ medication: "", dosage: "", instructions: "" }]);
     loadDocuments();
+    if (type === "termo") {
+      // Termo não vai pra impressão ainda: primeiro o paciente assina.
+      setNotice("Termo criado. Agora escolha como o paciente vai assinar: no tablet ou pelo WhatsApp.");
+      return;
+    }
     // abre a impressão do documento recém-emitido direto numa nova aba
     window.open(`/documentos/${data.document._id}/imprimir`, "_blank");
+  }
+
+  // Gera o link de assinatura e abre: no TABLET (esta mesma tela vira o
+  // "modo paciente") ou no WHATSAPP do paciente, com a mensagem pronta.
+  // A janela é aberta ANTES de buscar o link — se abrisse depois do
+  // await, o navegador bloquearia como pop-up.
+  async function openSign(doc: ClinicDoc, method: "tablet" | "link") {
+    setNotice(null);
+    const phone = toWhatsAppNumber(patientPhone);
+    if (method === "link" && !phone) {
+      setNotice("Paciente sem telefone cadastrado — cadastre na aba Dados pra enviar pelo WhatsApp.");
+      return;
+    }
+    const win = window.open("about:blank", "_blank");
+    const res = await fetch(`/api/clinic-documents/${doc._id}/sign-link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ method }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.path) {
+      win?.close();
+      setNotice(typeof data.error === "string" ? data.error : "Não foi possível gerar o link de assinatura.");
+      return;
+    }
+    const url = `${window.location.origin}${data.path}`;
+    if (method === "tablet") {
+      if (win) win.location.href = url;
+    } else {
+      const first = patientName.split(" ")[0];
+      const msg = `Olá, ${first}! Segue o termo "${doc.title ?? "Termo"}" da ${clinicName} para você ler e assinar pelo celular:\n${url}\n\nO link vale por ${data.days} dias. Qualquer dúvida, é só chamar!`;
+      if (win) win.location.href = `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+    }
+    loadDocuments();
   }
 
   async function handleDelete(id: string) {
@@ -204,21 +281,32 @@ export function ClinicDocuments({
     await fetch(`/api/clinic-documents/${id}`, { method: "DELETE" });
   }
 
-  const typeOptions = useMemo(() => (Object.keys(TYPE_LABELS) as DocType[]), []);
+  // Quem não emite documento clínico (recepção, por padrão) ainda cria
+  // TERMO — é o paciente que assina, não o profissional.
+  const typeOptions = useMemo(
+    () => (canManage ? (Object.keys(TYPE_LABELS) as DocType[]) : (["termo"] as DocType[])),
+    [canManage]
+  );
 
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-ink-muted">Atestados, laudos, comparecimento e receitas emitidos para este paciente.</p>
-        {canManage && (
-          <button onClick={() => setShowForm((v) => !v)} className="btn-primary">
-            {showForm ? <X size={16} /> : <Plus size={16} />}
-            {showForm ? "Cancelar" : "Novo documento"}
-          </button>
-        )}
+        <p className="text-sm text-ink-muted">Atestados, laudos, comparecimento, receitas e termos deste paciente.</p>
+        <button
+          onClick={() => {
+            if (!showForm && !canManage) changeType("termo");
+            setShowForm((v) => !v);
+          }}
+          className="btn-primary"
+        >
+          {showForm ? <X size={16} /> : <Plus size={16} />}
+          {showForm ? "Cancelar" : canManage ? "Novo documento" : "Novo termo"}
+        </button>
       </div>
 
-      {showForm && canManage && (
+      {notice && <p className="rounded-lg bg-blue-soft px-3 py-2 text-sm text-blue-strong">{notice}</p>}
+
+      {showForm && (canManage || type === "termo") && (
         <form onSubmit={handleSubmit} className="bg-surface-soft rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap gap-1.5">
             {typeOptions.map((t) => (
@@ -237,7 +325,16 @@ export function ClinicDocuments({
 
           <div>
             <label className="block text-xs font-medium text-ink-muted mb-1">Profissional responsável</label>
-            <select name="dentist" required className="input max-w-xs">
+            <select
+              name="dentist"
+              required
+              className="input max-w-xs"
+              value={dentistId}
+              onChange={(e) => {
+                setDentistId(e.target.value);
+                if (type === "termo") setContent(termText(termKey, procedure, e.target.value));
+              }}
+            >
               <option value="">Selecione...</option>
               {dentists.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -281,6 +378,43 @@ export function ClinicDocuments({
             <div className="max-w-xs">
               <label className="block text-xs font-medium text-ink-muted mb-1">Data/hora do atendimento</label>
               <input name="visitDate" type="datetime-local" defaultValue={new Date().toISOString().slice(0, 16)} className="input" />
+            </div>
+          )}
+
+          {type === "termo" && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-ink-muted mb-1">Modelo de termo</label>
+                <select
+                  className="input"
+                  value={termKey}
+                  onChange={(e) => {
+                    const k = e.target.value as TermTemplateKey;
+                    setTermKey(k);
+                    setContent(termText(k, procedure, dentistId));
+                  }}
+                >
+                  {(Object.keys(TERM_TEMPLATES) as TermTemplateKey[]).map((k) => (
+                    <option key={k} value={k}>
+                      {TERM_TEMPLATES[k].title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {TERM_TEMPLATES[termKey].needsProcedure && (
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted mb-1">Procedimento (entra no texto)</label>
+                  <input
+                    className="input"
+                    value={procedure}
+                    placeholder="ex: Endodontia — dente 26"
+                    onChange={(e) => {
+                      setProcedure(e.target.value);
+                      setContent(termText(termKey, e.target.value, dentistId));
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -329,20 +463,27 @@ export function ClinicDocuments({
             </div>
           ) : (
             <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Texto do documento</label>
+              <label className="block text-xs font-medium text-ink-muted mb-1">
+                {type === "termo" ? "Texto do termo (pode ajustar antes de mandar assinar)" : "Texto do documento"}
+              </label>
               <textarea
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
-                rows={6}
+                rows={type === "termo" ? 12 : 6}
                 className="input resize-y"
               />
+              {type === "termo" && (
+                <p className="mt-1 text-xs text-ink-faint">
+                  Modelo genérico — revise com o jurídico/CRO e ajuste ao texto oficial da clínica.
+                </p>
+              )}
             </div>
           )}
 
           {error && <p className="text-sm text-danger">{error}</p>}
 
           <button type="submit" disabled={submitting} className="btn-primary">
-            {submitting ? "Emitindo..." : "Emitir e imprimir"}
+            {submitting ? "Salvando..." : type === "termo" ? "Criar termo" : "Emitir e imprimir"}
           </button>
         </form>
       )}
@@ -357,23 +498,51 @@ export function ClinicDocuments({
         <p className="text-sm text-ink-muted py-6 text-center">Nenhum documento emitido ainda.</p>
       ) : (
         <ul className="divide-y divide-line-soft rounded-xl overflow-hidden">
-          {documents.map((doc) => (
-            <li key={doc._id} className="flex items-center gap-3 px-4 py-3 text-sm hover:bg-surface-soft transition-colors">
+          {documents.map((doc) => {
+            const isTerm = doc.type === "termo";
+            const signed = isTerm && !!doc.signature;
+            return (
+            <li key={doc._id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm hover:bg-surface-soft transition-colors">
               <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${TYPE_STYLES[doc.type]}`}>
-                <FileText size={15} />
+                {isTerm ? <FileSignature size={15} /> : <FileText size={15} />}
               </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-medium text-ink">{TYPE_LABELS[doc.type]}</p>
+              <div className="flex-1 min-w-[180px]">
+                <p className="font-medium text-ink">{isTerm ? doc.title ?? "Termo" : TYPE_LABELS[doc.type]}</p>
                 <p className="text-xs text-ink-faint truncate">
-                  {new Date(doc.issuedAt).toLocaleDateString("pt-BR")} · {doc.dentist?.name ?? "—"}
+                  {signed
+                    ? `Assinado ${doc.signature!.method === "tablet" ? "no tablet" : "pelo link"} em ${new Date(doc.signature!.signedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}`
+                    : `${new Date(doc.issuedAt).toLocaleDateString("pt-BR")} · ${doc.dentist?.name ?? "—"}`}
                 </p>
               </div>
+              {isTerm && (
+                <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${signed ? "bg-success-soft text-success" : "bg-warning-soft text-warning"}`}>
+                  {signed ? "Assinado" : "Aguardando assinatura"}
+                </span>
+              )}
+              {isTerm && !signed && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openSign(doc, "tablet")}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-blue hover:text-blue-strong hover:underline shrink-0"
+                  >
+                    <Tablet size={13} /> Assinar no tablet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openSign(doc, "link")}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-success hover:underline shrink-0"
+                  >
+                    {doc.signTokenExpiresAt ? "Reenviar no WhatsApp" : "Enviar no WhatsApp"}
+                  </button>
+                </>
+              )}
               <Link
                 href={`/documentos/${doc._id}/imprimir`}
                 target="_blank"
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-blue hover:text-blue-strong hover:underline shrink-0"
               >
-                <Printer size={13} /> Imprimir
+                <Printer size={13} /> {signed ? "Ver PDF" : "Imprimir"}
               </Link>
               {canManage && (
                 <button
@@ -385,7 +554,8 @@ export function ClinicDocuments({
                 </button>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>

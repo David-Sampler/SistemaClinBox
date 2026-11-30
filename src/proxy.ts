@@ -28,8 +28,13 @@ export default auth((req) => {
   // Webhook do Asaas (boleto pago): quem chama é o Asaas — a segurança vem
   // do token conferido em src/app/api/asaas/webhook/route.ts.
   const isAsaasWebhook = req.nextUrl.pathname.startsWith("/api/asaas/webhook");
+  // Assinatura de termo pelo PACIENTE (tablet da clínica ou link no
+  // WhatsApp): sem login — o acesso é pelo código secreto do link,
+  // conferido em src/app/assinar/[token] e src/app/api/assinar/[token].
+  const isTermSigning =
+    req.nextUrl.pathname.startsWith("/assinar/") || req.nextUrl.pathname.startsWith("/api/assinar/");
 
-  if (isPublic || isApiAuth || isWhatsAppWebhook || isHealthCheck || isAsaasWebhook) return NextResponse.next();
+  if (isPublic || isApiAuth || isWhatsAppWebhook || isHealthCheck || isAsaasWebhook || isTermSigning) return NextResponse.next();
 
   // Se não há sessão (usuário não logado), manda para o login,
   // guardando a página que ele tentou acessar para voltar depois do login.

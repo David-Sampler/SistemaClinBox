@@ -10,8 +10,9 @@ import { connectDB } from "@/lib/db";
 import { Patient } from "@/models/Patient";
 import { Appointment } from "@/models/Appointment";
 import { Payment } from "@/models/Payment";
+import { ClinicDocument } from "@/models/ClinicDocument";
 import { hasPermission } from "@/lib/permissions";
-import { AlertTriangle, CalendarClock, CalendarDays, Wallet, ArrowRight, UserPlus, CalendarPlus, ShoppingCart, Cake } from "lucide-react";
+import { AlertTriangle, CalendarClock, CalendarDays, Wallet, ArrowRight, UserPlus, CalendarPlus, ShoppingCart, Cake, FileSignature } from "lucide-react";
 import { brazilDayBounds, brazilHour, brazilMonthStart, brazilNow } from "@/lib/timezone";
 import { getClinicSettings } from "@/models/ClinicSettings";
 import { StatusBadge, isAppointmentOverdue } from "@/components/status-badge";
@@ -64,7 +65,7 @@ async function getDashboardData() {
   const tomorrow = brazilDayBounds(new Date(Date.now() + 24 * 60 * 60 * 1000));
   const startOfMonth = brazilMonthStart();
 
-  const [todayAppointments, tomorrowAppointments, overdueCount, latePayments, receivedThisMonth, patientsWithBirthday, clinicSettings] =
+  const [todayAppointments, tomorrowAppointments, overdueCount, latePayments, receivedThisMonth, patientsWithBirthday, clinicSettings, pendingTerms] =
     await Promise.all([
       Appointment.find({
         start: { $gte: startOfDay, $lte: endOfDay },
@@ -98,6 +99,13 @@ async function getDashboardData() {
       ]),
       Patient.find({ active: true, birthDate: { $ne: null } }).select("name birthDate phone").lean(),
       getClinicSettings(),
+      // Termos criados que o paciente ainda não assinou.
+      ClinicDocument.find({ type: "termo", signature: { $exists: false } })
+        .select("title patient")
+        .populate("patient", "name")
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean(),
     ]);
 
   // Mesmo critério do papel timbrado (ClinicLetterhead): "Minha Clínica"
@@ -138,6 +146,11 @@ async function getDashboardData() {
     receivedTotal: receivedThisMonth[0]?.total ?? 0,
     birthdaysThisWeek,
     clinicName,
+    pendingTerms: pendingTerms
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((t) => ({ id: String(t._id), title: t.title ?? "Termo", patient: t.patient as any }))
+      .filter((t) => t.patient?._id)
+      .map((t) => ({ id: t.id, title: t.title, patientId: String(t.patient._id), patientName: t.patient.name as string })),
   };
 }
 
@@ -154,6 +167,7 @@ export default async function DashboardHome() {
     receivedTotal,
     birthdaysThisWeek,
     clinicName,
+    pendingTerms,
   } = await getDashboardData();
 
   const userName = session?.user?.name ?? "Usuário";
@@ -279,6 +293,32 @@ export default async function DashboardHome() {
               <Link href="/financeiro" className="mt-2 inline-flex items-center gap-1 text-[15px] text-blue hover:text-blue-strong hover:underline">
                 Ver Financeiro <ArrowRight size={14} />
               </Link>
+            </div>
+          )}
+
+          {pendingTerms.length > 0 && (
+            <div className="overflow-hidden rounded-[20px] bg-surface shadow-[0_8px_18px_rgba(0,0,0,0.06)]">
+              <div className="flex items-center gap-2 border-b border-line px-5 py-4">
+                <FileSignature size={17} className="text-warning" />
+                <h2 className="font-semibold text-ink">Termos aguardando assinatura</h2>
+                <span className="ml-auto rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">{pendingTerms.length}</span>
+              </div>
+              <ul className="divide-y divide-line-soft">
+                {pendingTerms.slice(0, 5).map((t) => (
+                  <li key={t.id}>
+                    <Link
+                      href={`/pacientes/${t.patientId}?tab=emitir`}
+                      className="flex items-center justify-between gap-2 px-5 py-3 text-[15px] hover:bg-surface-soft/70"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-ink">{t.patientName}</span>
+                        <span className="block truncate text-[13px] text-ink-faint">{t.title}</span>
+                      </span>
+                      <ArrowRight size={14} className="shrink-0 text-ink-faint" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 

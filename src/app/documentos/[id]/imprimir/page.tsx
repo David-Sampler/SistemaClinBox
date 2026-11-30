@@ -9,7 +9,8 @@
 // "Atestados e receitas", pra ficar reconhecível), dados do paciente
 // numa caixa própria, e um rodapé de autenticidade abaixo da assinatura.
 import { notFound } from "next/navigation";
-import { CalendarCheck, ClipboardCheck, FileSearch, Pill } from "lucide-react";
+import { CalendarCheck, ClipboardCheck, FileSearch, FileSignature, Pill } from "lucide-react";
+import { readBlobBuffer } from "@/lib/blob";
 import { connectDB } from "@/lib/db";
 import { ClinicDocument, IPrescriptionItem } from "@/models/ClinicDocument";
 import { getClinicBranding } from "@/lib/clinic-branding";
@@ -23,6 +24,7 @@ const TYPE_TITLES: Record<string, string> = {
   laudo: "Laudo Odontológico",
   presenca: "Declaração de Comparecimento",
   receita: "Receituário",
+  termo: "Termo",
 };
 
 // Mesma paleta de cores da lista de documentos (src/components/clinic-documents.tsx),
@@ -32,6 +34,7 @@ const TYPE_ACCENT: Record<string, { badge: string; icon: React.ElementType }> = 
   laudo: { badge: "bg-tooth-plum-soft text-tooth-plum border-tooth-plum/20", icon: FileSearch },
   presenca: { badge: "bg-blue-soft text-blue-strong border-blue/20", icon: CalendarCheck },
   receita: { badge: "bg-success-soft text-success border-success/20", icon: Pill },
+  termo: { badge: "bg-blue-soft text-blue-strong border-blue/20", icon: FileSignature },
 };
 
 export default async function PrintDocumentPage({ params }: Props) {
@@ -55,6 +58,16 @@ export default async function PrintDocumentPage({ params }: Props) {
   const accent = TYPE_ACCENT[doc.type] ?? TYPE_ACCENT.laudo;
   const TypeIcon = accent.icon;
   const issuedAt = new Date(doc.issuedAt);
+  const isTerm = doc.type === "termo";
+  const title = isTerm ? doc.title ?? "Termo" : TYPE_TITLES[doc.type];
+  // Termo assinado: a imagem da assinatura vem do Blob (privado) e entra
+  // embutida, igual à logo.
+  const sig = isTerm ? doc.signature : undefined;
+  let signatureDataUri: string | null = null;
+  if (sig?.blobUrl) {
+    const buf = await readBlobBuffer(sig.blobUrl);
+    if (buf) signatureDataUri = `data:image/png;base64,${buf.toString("base64")}`;
+  }
 
   return (
     <div className="min-h-screen bg-porcelain print:bg-white flex flex-col items-center py-10 print:py-0">
@@ -75,9 +88,9 @@ export default async function PrintDocumentPage({ params }: Props) {
           <div className="flex flex-col items-center text-center gap-2.5 mb-6">
             <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full border ${accent.badge}`}>
               <TypeIcon size={13} />
-              {TYPE_TITLES[doc.type]}
+              {isTerm ? "Termo" : TYPE_TITLES[doc.type]}
             </span>
-            <h1 className="font-display text-2xl font-semibold uppercase tracking-wide">{TYPE_TITLES[doc.type]}</h1>
+            <h1 className={`font-display font-semibold tracking-wide ${isTerm ? "text-xl" : "text-2xl uppercase"}`}>{title}</h1>
           </div>
 
           {/* Dados do paciente numa caixa própria, em vez de uma frase corrida */}
@@ -127,7 +140,31 @@ export default async function PrintDocumentPage({ params }: Props) {
             )}
           </div>
 
-          {/* Assinatura */}
+          {/* Assinatura do PACIENTE (termo) */}
+          {isTerm && (
+            <div className="pt-10 print:pt-8 text-center">
+              <p className="text-sm text-ink-muted mb-2">
+                {(sig ? new Date(sig.signedAt) : issuedAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" })}
+              </p>
+              {signatureDataUri ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={signatureDataUri} alt="Assinatura do paciente" className="mx-auto h-24 w-auto max-w-[320px] object-contain" />
+              ) : (
+                <p className="mx-auto mb-2 mt-6 text-sm text-warning">Aguardando assinatura do paciente</p>
+              )}
+              <div className="inline-block border-t border-ink pt-1.5 px-10">
+                <p className="font-medium">{patient?.name ?? "—"}</p>
+                {patient?.cpf && <p className="text-sm text-ink-muted">CPF {patient.cpf}</p>}
+              </div>
+              <p className="mt-4 text-xs text-ink-muted">
+                Profissional responsável: {dentist?.name ?? "—"}
+                {dentist?.cro ? ` · CRO ${dentist.cro}` : ""}
+              </p>
+            </div>
+          )}
+
+          {/* Assinatura do profissional (demais documentos) */}
+          {!isTerm && (
           <div className="pt-10 print:pt-8 text-center">
             <p className="text-sm text-ink-muted mb-8">
               {issuedAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" })}
@@ -137,8 +174,32 @@ export default async function PrintDocumentPage({ params }: Props) {
               {dentist?.cro && <p className="text-sm text-ink-muted">CRO {dentist.cro}</p>}
             </div>
           </div>
+          )}
           </div>
         </div>
+
+        {/* Trilha da assinatura eletrônica do termo — o que ajuda a provar
+            quem assinou, quando, por onde e que o texto não mudou depois. */}
+        {sig && (
+          <div className="mx-10 sm:mx-14 print:mx-[18mm] mb-4 grid grid-cols-1 gap-x-6 gap-y-1 rounded-lg border border-line bg-surface-soft px-4 py-3 text-[11px] text-ink-muted sm:grid-cols-2">
+            <span>
+              <b className="text-ink">Assinado eletronicamente</b> em {new Date(sig.signedAt).toLocaleDateString("pt-BR")} às{" "}
+              {new Date(sig.signedAt).toLocaleTimeString("pt-BR")}
+            </span>
+            <span>
+              <b className="text-ink">Forma:</b> {sig.method === "tablet" ? "tablet da clínica" : "link enviado ao paciente"}
+            </span>
+            <span>
+              <b className="text-ink">IP:</b> {sig.ip ?? "—"}
+            </span>
+            <span>
+              <b className="text-ink">Confirmação:</b> {sig.cpfConfirmed ? "3 últimos dígitos do CPF" : "sem CPF cadastrado"}
+            </span>
+            <span className="sm:col-span-2 break-all">
+              <b className="text-ink">Código do texto assinado (SHA-256):</b> {sig.contentHash}
+            </span>
+          </div>
+        )}
 
         {/* Rodapé de autenticidade — id do documento + quando foi gerado,
             discreto, só pra dar rastreabilidade a quem recebe o papel. */}

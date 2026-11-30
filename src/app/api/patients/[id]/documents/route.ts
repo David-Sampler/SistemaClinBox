@@ -17,6 +17,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const { id } = await params;
   await connectDB();
   const documents = await ClinicDocument.find({ patient: id })
+    .select("-signTokenHash -signature.blobUrl -signature.ip -signature.userAgent")
     .populate("dentist", "name cro")
     .sort({ issuedAt: -1 })
     .lean();
@@ -27,16 +28,21 @@ export async function GET(_req: NextRequest, { params }: Params) {
 export async function POST(req: NextRequest, { params }: Params) {
   const { session, error } = await requireSession();
   if (error) return error;
-  // Atestado/laudo/receita/comparecimento são documentos que levam a
-  // assinatura de um profissional — recepção (staff) não emite.
-  const forbidden = await requirePermission(session!.user.role, "clinicDocuments");
-  if (forbidden) return forbidden;
 
   const { id } = await params;
   const body = await req.json();
   const parsed = clinicDocumentSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  }
+
+  // Atestado/laudo/receita/comparecimento levam a assinatura de um
+  // profissional — recepção (staff) só emite se o admin liberar. TERMO é
+  // diferente: quem assina é o paciente, e quem colhe a assinatura
+  // costuma ser a recepção — então qualquer pessoa logada pode criar.
+  if (parsed.data.type !== "termo") {
+    const forbidden = await requirePermission(session!.user.role, "clinicDocuments");
+    if (forbidden) return forbidden;
   }
 
   // A receita usa a lista "items"; os outros três tipos usam texto
@@ -48,6 +54,10 @@ export async function POST(req: NextRequest, { params }: Params) {
   }
   if (type !== "receita" && !content?.trim()) {
     return NextResponse.json({ error: "O texto do documento não pode ficar vazio" }, { status: 400 });
+  }
+
+  if (type === "termo" && !parsed.data.title?.trim()) {
+    return NextResponse.json({ error: "Escolha o modelo do termo" }, { status: 400 });
   }
 
   await connectDB();

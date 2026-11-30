@@ -255,8 +255,10 @@ export const resetPasswordSchema = z.object({
 export const clinicDocumentSchema = z.object({
   patient: z.string().min(1, "Paciente obrigatório"),
   dentist: z.string().min(1, "Profissional responsável obrigatório"),
-  type: z.enum(["atestado", "laudo", "presenca", "receita"]),
+  type: z.enum(["atestado", "laudo", "presenca", "receita", "termo"]),
   content: z.string().optional(),
+  title: z.string().optional(), // termo
+  procedure: z.string().optional(), // termo
   daysOff: z.coerce.number().int().min(0).optional(),
   cid: z.string().optional(),
   visitDate: z.string().optional(),
