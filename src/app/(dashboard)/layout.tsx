@@ -6,6 +6,7 @@ import { auth } from "@/auth";
 import { Nav } from "@/components/nav";
 import { UserMenu } from "@/components/user-menu";
 import { PermissionsProvider } from "@/components/permissions-provider";
+import { RemindersProvider } from "@/components/reminders";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await auth();
@@ -20,6 +21,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   return (
     <PermissionsProvider>
+      <RemindersProvider>
       <div className="flex flex-col md:flex-row min-h-screen">
         <Nav userId={session.user.id} userName={userName} userRole={session.user.role} />
         <main className="flex-1 flex flex-col overflow-x-hidden">
@@ -28,6 +30,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           <div className="flex-1 p-4 pb-28 md:p-8">{children}</div>
         </main>
       </div>
+      </RemindersProvider>
     </PermissionsProvider>
   );
 }

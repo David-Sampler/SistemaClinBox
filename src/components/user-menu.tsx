@@ -4,6 +4,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { ReminderBell } from "@/components/reminders";
 import { KeyRound } from "lucide-react";
 import { UserAvatar } from "@/components/user-avatar";
 import { AvatarCropModal } from "@/components/avatar-crop-modal";
@@ -56,6 +57,9 @@ export function UserMenu({ userId, userName, userRole }: { userId: string; userN
 
   return (
     <div className="print:hidden relative flex items-center justify-end gap-3 px-4 md:px-8 py-3 border-b border-line bg-surface">
+      {/* Sininho de lembretes no topo só no celular — no computador ele
+          fica no menu lateral (item "Lembretes"). */}
+      <ReminderBell className="mr-auto md:hidden" />
       <div className="text-right leading-tight">
         <p className="text-sm font-medium text-ink">{userName}</p>
         <p className="text-xs text-ink-muted">{roleLabels[userRole] ?? userRole}</p>
