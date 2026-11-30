@@ -183,7 +183,10 @@ export default async function PatientDetailPage({ params }: Props) {
           <ArrowLeft size={15} /> Pacientes
         </Link>
 
-        <div className="flex flex-wrap gap-2">
+        {/* No celular: "Editar dados" em destaque numa linha só, e os outros
+            4 botões numa grade 2×2 alinhada (antes se embolavam em linhas
+            de tamanhos diferentes). No computador volta a ser uma linha. */}
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <PrintPageButton />
           <Link href="/agenda" className="btn-secondary">
             <CalendarPlus size={15} /> Nova consulta
@@ -191,7 +194,7 @@ export default async function PatientDetailPage({ params }: Props) {
           <Link href="/vendas" className="btn-secondary">
             <ShoppingCart size={15} /> Registrar venda
           </Link>
-          <Link href={editHref} className="btn-primary">
+          <Link href={editHref} className="btn-primary col-span-2 order-first sm:order-none">
             <Pencil size={15} /> Editar dados
           </Link>
           <DeactivatePatientButton patientId={id} patientName={patient.name} />

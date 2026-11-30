@@ -290,8 +290,8 @@ export function ClinicDocuments({
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-ink-muted">Atestados, laudos, comparecimento, receitas e termos deste paciente.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-0 flex-1 text-sm text-ink-muted">Atestados, laudos, comparecimento, receitas e termos deste paciente.</p>
         <button
           onClick={() => {
             if (!showForm && !canManage) changeType("termo");

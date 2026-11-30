@@ -323,7 +323,7 @@ export function PatientFinance({
       )}
       {/* ORÇAMENTOS */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <h3 className="flex items-center gap-2 font-semibold text-ink">
             <FileSpreadsheet size={17} className="text-ink-faint" />
             Orçamentos
@@ -492,12 +492,12 @@ export function PatientFinance({
 
       {/* PAGAMENTOS */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <h3 className="flex items-center gap-2 font-semibold text-ink">
             <CreditCard size={17} className="text-ink-faint" />
             Pagamentos
           </h3>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <button
               onClick={() => setShowBoletoForm(true)}
               className="flex items-center gap-1 text-sm text-blue hover:underline"

@@ -1,4 +1,8 @@
-// Barra de navegação lateral, visível em todas as páginas depois do login.
+// Barra de navegação, visível em todas as páginas depois do login.
+// COMPUTADOR: barra lateral estreita só com ícones (abaixo).
+// CELULAR: barra fixa EMBAIXO, como num aplicativo — 4 atalhos + "Mais"
+// (ver MobileTabBar no fim do arquivo). Antes, no celular, os 10 ícones
+// ficavam numa faixa no topo que precisava ser arrastada pro lado.
 // Estreita e só com ícones (como softwares clínicos de consultório) — o
 // nome de cada seção aparece como dica ao passar o mouse, para não gastar
 // espaço horizontal que a tela de trabalho (odontograma, tabelas) precisa.
@@ -8,9 +12,10 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
-import { LayoutDashboard, Users, CalendarDays, Wallet, ShoppingCart, Stethoscope, UserCog, Settings, LogOut } from "lucide-react";
+import { LayoutDashboard, Users, CalendarDays, Wallet, ShoppingCart, Stethoscope, UserCog, Settings, LogOut, Menu, X } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { usePermission } from "@/components/permissions-provider";
 
@@ -43,11 +48,13 @@ export function Nav({
   const visibleLinks = links.filter((l) => l.href !== "/financeiro" || canFinance);
 
   return (
-    // md:pb-16 (bem mais que o padding de cima) é de propósito: em modo
+    <>
+    <MobileTabBar links={visibleLinks} pathname={pathname} />
+    {/* md:pb-16 (bem mais que o padding de cima) é de propósito: em modo
     // de desenvolvimento, o indicador do próprio Next.js fica fixo no
     // canto inferior esquerdo da tela e cobria o botão "Sair" quando ele
-    // ficava colado no rodapé — esse respiro extra evita a sobreposição.
-    <aside className="print:hidden w-full md:w-[76px] shrink-0 bg-sidebar flex md:flex-col items-center md:h-screen md:sticky md:top-0 py-3 md:pt-5 md:pb-16">
+    // ficava colado no rodapé — esse respiro extra evita a sobreposição. */}
+    <aside className="print:hidden hidden md:flex w-[76px] shrink-0 bg-sidebar flex-col items-center h-screen sticky top-0 pt-5 pb-16">
       <Link href="/" className="shrink-0">
         <span className="w-9 h-9 rounded-lg bg-blue-soft text-sidebar-active-text flex items-center justify-center font-display font-semibold">
           C
@@ -86,6 +93,80 @@ export function Nav({
         </NavItem>
       </div>
     </aside>
+    </>
+  );
+}
+
+const isActive = (href: string, pathname: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+
+// Os 4 que ficam sempre na barra do celular — o resto vai pro "Mais".
+const MOBILE_MAIN = ["/", "/pacientes", "/agenda", "/vendas"];
+
+function MobileTabBar({ links: all, pathname }: { links: typeof links; pathname: string }) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const main = MOBILE_MAIN.map((h) => all.find((l) => l.href === h)).filter((l): l is (typeof links)[number] => !!l);
+  const rest = all.filter((l) => !MOBILE_MAIN.includes(l.href));
+  const moreActive = rest.some((l) => isActive(l.href, pathname));
+
+  const itemClass = (active: boolean) =>
+    `flex flex-col items-center justify-center gap-1 min-h-[56px] rounded-xl text-[11px] font-medium transition-colors ${
+      active ? "bg-sidebar-active text-sidebar-active-text" : "text-sidebar-text-muted"
+    }`;
+
+  return (
+    <div className="print:hidden md:hidden">
+      {moreOpen && (
+        <>
+          <button
+            aria-label="Fechar menu"
+            onClick={() => setMoreOpen(false)}
+            className="fixed inset-0 z-40 bg-ink/40 backdrop-blur-[2px]"
+          />
+          <div className="fixed inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] z-50 rounded-2xl bg-sidebar p-2 shadow-2xl">
+            {rest.map(({ href, label, icon: Icon }) => (
+              <Link
+                key={href}
+                href={href}
+                onClick={() => setMoreOpen(false)}
+                className={`flex items-center gap-3 rounded-xl px-4 min-h-[52px] text-[15px] font-medium ${
+                  isActive(href, pathname) ? "bg-sidebar-active text-sidebar-active-text" : "text-sidebar-text"
+                }`}
+              >
+                <Icon size={20} /> {label}
+              </Link>
+            ))}
+            <div className="my-1 h-px bg-sidebar-line" />
+            <div className="flex items-center justify-between px-2">
+              <div className="flex items-center gap-2 text-[15px] text-sidebar-text">
+                <ThemeToggle /> Tema
+              </div>
+              <button
+                onClick={() => signOut({ callbackUrl: "/login" })}
+                className="flex items-center gap-2 rounded-xl px-3 min-h-[48px] text-[15px] font-medium text-danger"
+              >
+                <LogOut size={18} /> Sair
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      <nav
+        aria-label="Menu principal"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 gap-1 border-t border-sidebar-line bg-sidebar px-2 pt-2 pb-[calc(8px+env(safe-area-inset-bottom))]"
+      >
+        {main.map(({ href, label, icon: Icon }) => (
+          <Link key={href} href={href} onClick={() => setMoreOpen(false)} className={itemClass(isActive(href, pathname))}>
+            <Icon size={21} />
+            <span className="leading-none">{label}</span>
+          </Link>
+        ))}
+        <button onClick={() => setMoreOpen((v) => !v)} className={itemClass(moreOpen || moreActive)} aria-expanded={moreOpen}>
+          {moreOpen ? <X size={21} /> : <Menu size={21} />}
+          <span className="leading-none">Mais</span>
+        </button>
+      </nav>
+    </div>
   );
 }
 

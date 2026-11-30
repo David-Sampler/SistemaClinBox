@@ -440,11 +440,12 @@ export function AgendaView({
           ))}
         </div>
 
-        <div className="ml-auto flex items-center gap-2">
+        {/* No celular ocupa a linha toda: filtro estica, botão ao lado. */}
+        <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
           <select
             value={dentistFilter}
             onChange={(e) => setDentistFilter(e.target.value)}
-            className="rounded-lg bg-surface-soft px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-blue/20"
+            className="min-w-0 flex-1 rounded-lg bg-surface-soft px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-blue/20 sm:flex-none"
           >
             <option value="">Todos os dentistas</option>
             {dentists.map((d) => (
@@ -454,8 +455,9 @@ export function AgendaView({
             ))}
           </select>
 
-          <button onClick={() => openNewAppointment()} className="btn-primary shadow-sm shadow-blue/20">
-            <Plus size={16} /> Novo agendamento
+          <button onClick={() => openNewAppointment()} className="btn-primary shrink-0 shadow-sm shadow-blue/20">
+            <Plus size={16} /> <span className="sm:hidden">Agendar</span>
+            <span className="hidden sm:inline">Novo agendamento</span>
           </button>
         </div>
       </div>

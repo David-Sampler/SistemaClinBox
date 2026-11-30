@@ -24,7 +24,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
         <Nav userId={session.user.id} userName={userName} userRole={session.user.role} />
         <main className="flex-1 flex flex-col overflow-x-hidden">
           <UserMenu userId={session.user.id} userName={userName} userRole={session.user.role} />
-          <div className="flex-1 p-4 md:p-8">{children}</div>
+          {/* pb-28 no celular: espaço pra barra de menu fixa embaixo (ver Nav) */}
+          <div className="flex-1 p-4 pb-28 md:p-8">{children}</div>
         </main>
       </div>
     </PermissionsProvider>

@@ -191,15 +191,20 @@ export default async function DashboardHome() {
           </h1>
           <p className="mt-1 text-[15px] capitalize text-ink-muted">{todayLabel}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/pacientes/novo" className="btn-secondary inline-flex items-center gap-1.5 !h-11">
-            <UserPlus size={16} /> Novo paciente
+        {/* Celular: 3 botões iguais lado a lado (ícone em cima, nome curto);
+            computador: uma linha com o nome completo. */}
+        <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+          <Link href="/pacientes/novo" className="btn-secondary !h-auto flex-col gap-1 py-2.5 sm:!h-11 sm:flex-row sm:gap-1.5 sm:py-0">
+            <UserPlus size={18} /> <span className="sm:hidden">Paciente</span>
+            <span className="hidden sm:inline">Novo paciente</span>
           </Link>
-          <Link href="/agenda?novo=1" className="btn-secondary inline-flex items-center gap-1.5 !h-11">
-            <CalendarPlus size={16} /> Novo agendamento
+          <Link href="/agenda?novo=1" className="btn-secondary !h-auto flex-col gap-1 py-2.5 sm:!h-11 sm:flex-row sm:gap-1.5 sm:py-0">
+            <CalendarPlus size={18} /> <span className="sm:hidden">Agendar</span>
+            <span className="hidden sm:inline">Novo agendamento</span>
           </Link>
-          <Link href="/vendas" className="btn-primary inline-flex items-center gap-1.5 !h-11">
-            <ShoppingCart size={16} /> Nova venda
+          <Link href="/vendas" className="btn-primary !h-auto flex-col gap-1 py-2.5 sm:!h-11 sm:flex-row sm:gap-1.5 sm:py-0">
+            <ShoppingCart size={18} /> <span className="sm:hidden">Venda</span>
+            <span className="hidden sm:inline">Nova venda</span>
           </Link>
         </div>
       </div>

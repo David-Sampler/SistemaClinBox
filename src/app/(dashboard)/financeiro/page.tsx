@@ -530,14 +530,16 @@ export default function FinanceiroPage() {
         </div>
       </div>
 
-      <div role="tablist" aria-label="Seções do financeiro" className="flex flex-wrap items-center gap-1 border-b border-line">
+      {/* Uma linha só, arrastável pro lado no celular (antes as 5 abas
+          quebravam em duas linhas desalinhadas). */}
+      <div role="tablist" aria-label="Seções do financeiro" className="-mx-1 flex items-center gap-1 overflow-x-auto border-b border-line px-1">
         {(Object.keys(TAB_LABELS) as FinanceTab[]).map((t) => (
           <button
             key={t}
             role="tab"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`-mb-px h-11 border-b-2 px-4 text-[0.95rem] font-medium transition-colors ${
+            className={`-mb-px h-11 shrink-0 whitespace-nowrap border-b-2 px-4 text-[0.95rem] font-medium transition-colors ${
               tab === t ? "border-blue text-ink" : "border-transparent text-ink-muted hover:text-ink"
             }`}
           >
