@@ -1,9 +1,11 @@
 // MENU do sistema, visível em todas as páginas depois do login.
 //
 // COMPUTADOR: barra lateral com o NOME ao lado de cada ícone, agrupada
-// por assunto (Atendimento · Caixa · Clínica), logo da clínica no topo e
-// "Lembretes" em primeiro, com contador. O botão « recolhe pra só ícones
-// (com dica ao passar o mouse) — a escolha fica salva neste navegador.
+// por assunto (Atendimento · Caixa · Clínica). No topo, a inicial e o
+// nome da clínica (texto, sem logo) e o botão "+ Novo" — atalho pra criar
+// lembrete, agendamento, paciente ou venda. "Lembretes" tem contador.
+// Embaixo, quem está logado + tema + sair. O botão « recolhe pra só
+// ícones (com dica ao passar o mouse) — a escolha fica salva no navegador.
 //
 // CELULAR: barra fixa EMBAIXO, como num aplicativo — Início, Agenda,
 // "+ Venda" em destaque no meio, Pacientes e "Mais" (o resto do menu,
@@ -35,7 +37,8 @@ import {
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { usePermission } from "@/components/permissions-provider";
-import { ReminderPanel, useReminders } from "@/components/reminders";
+import { useReminders } from "@/components/reminders";
+import { UserAvatar } from "@/components/user-avatar";
 
 type NavLink = { href: string; label: string; icon: React.ElementType };
 
@@ -71,8 +74,9 @@ const isActive = (href: string, pathname: string) => (href === "/" ? pathname ==
 
 // userId/userName/userRole continuam no tipo pra não mudar quem chama
 // <Nav> em src/app/(dashboard)/layout.tsx.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function Nav(_props: { userId: string; userName: string; userRole: string }) {
+const ROLE_LABELS: Record<string, string> = { admin: "Administrador", dentist: "Dentista", staff: "Recepção" };
+
+export function Nav({ userId, userName, userRole }: { userId: string; userName: string; userRole: string }) {
   const pathname = usePathname();
   // Sem acesso ao Financeiro (Equipe → Permissões), o item some do menu.
   const canFinance = usePermission("finance");
@@ -82,18 +86,30 @@ export function Nav(_props: { userId: string; userName: string; userRole: string
   return (
     <>
       <MobileTabBar links={allLinks} pathname={pathname} />
-      <DesktopSidebar groups={groups} pathname={pathname} />
+      <DesktopSidebar groups={groups} pathname={pathname} userId={userId} userName={userName} userRole={userRole} />
     </>
   );
 }
 
-function DesktopSidebar({ groups, pathname }: { groups: { title: string; links: NavLink[] }[]; pathname: string }) {
+function DesktopSidebar({
+  groups,
+  pathname,
+  userId,
+  userName,
+  userRole,
+}: {
+  groups: { title: string; links: NavLink[] }[];
+  pathname: string;
+  userId: string;
+  userName: string;
+  userRole: string;
+}) {
   const [collapsed, setCollapsed] = useState(false);
-  const [logoOk, setLogoOk] = useState(true);
-  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
+  const [clinicName, setClinicName] = useState("Clínica");
   const { items } = useReminders();
 
-  // Lê a preferência depois de montar (no servidor não existe localStorage).
+  // Lê a preferência de recolhido depois de montar (no servidor não existe localStorage).
   useEffect(() => {
     try {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -101,6 +117,13 @@ function DesktopSidebar({ groups, pathname }: { groups: { title: string; links: 
     } catch {
       /* sem armazenamento: fica aberto */
     }
+    fetch("/api/clinic-settings")
+      .then((r) => r.json())
+      .then((d) => {
+        const n = d.settings?.name;
+        if (n && n !== "Minha Clínica") setClinicName(n);
+      })
+      .catch(() => {});
   }, []);
 
   function toggle() {
@@ -114,110 +137,149 @@ function DesktopSidebar({ groups, pathname }: { groups: { title: string; links: 
     });
   }
 
-  const itemBase = `group relative flex items-center rounded-xl transition-colors ${collapsed ? "h-11 w-11 justify-center" : "h-11 gap-3 px-3"}`;
+  // Item do menu: ícone num quadradinho próprio + nome; o ativo ganha
+  // fundo, ícone em destaque e uma faixa fina à esquerda.
+  const item = (href: string, label: string, Icon: React.ElementType, badge?: number) => {
+    const active = isActive(href, pathname);
+    return (
+      <Link
+        key={href}
+        href={href}
+        aria-label={label}
+        aria-current={active ? "page" : undefined}
+        className={`group relative flex items-center rounded-xl transition-all ${
+          collapsed ? "mx-auto h-11 w-11 justify-center" : "h-10 gap-3 pl-2 pr-2.5"
+        } ${active ? "bg-sidebar-active text-sidebar-active-text" : "text-sidebar-text-muted hover:bg-sidebar-hover hover:text-sidebar-text"}`}
+      >
+        {active && !collapsed && <span aria-hidden className="absolute -left-3 top-2 bottom-2 w-[3px] rounded-r-full bg-blue" />}
+        <span
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+            active ? "bg-blue text-white shadow-sm shadow-blue/30" : "bg-sidebar-hover group-hover:text-sidebar-text"
+          }`}
+        >
+          <Icon size={16} strokeWidth={2.1} />
+        </span>
+        {!collapsed && <span className={`truncate text-[15px] ${active ? "font-semibold" : "font-medium"}`}>{label}</span>}
+        {!!badge && (
+          <span
+            className={`rounded-full bg-warning text-center text-[11px] font-bold leading-[18px] text-white ${
+              collapsed ? "absolute -right-1 -top-1 min-w-[18px] px-1" : "ml-auto min-w-[20px] px-1.5"
+            }`}
+          >
+            {badge}
+          </span>
+        )}
+        {collapsed && <Tooltip>{label}</Tooltip>}
+      </Link>
+    );
+  };
+
+  const NEW_ACTIONS = [
+    { href: "/lembretes?novo=1", label: "Lembrete", hint: "Compromisso da clínica com aviso", icon: Bell },
+    { href: "/agenda?novo=1", label: "Agendamento", hint: "Marcar consulta", icon: CalendarDays },
+    { href: "/pacientes/novo", label: "Paciente", hint: "Novo cadastro", icon: Users },
+    { href: "/vendas", label: "Venda", hint: "Abrir a comanda", icon: ShoppingCart },
+  ];
 
   return (
-    // pb-16: em desenvolvimento, o indicador do Next.js fica no canto
-    // inferior esquerdo e cobria o "Sair" — esse respiro evita isso.
+    // pb-6 + o cartão do usuário no rodapé; overflow só no meio (lista).
     <aside
-      className={`print:hidden hidden md:flex ${collapsed ? "w-[76px] items-center" : "w-[240px]"} sticky top-0 h-screen shrink-0 flex-col gap-1 overflow-y-auto bg-sidebar px-3 pt-4 pb-16 transition-[width] duration-200`}
+      className={`print:hidden hidden md:flex ${collapsed ? "w-[76px]" : "w-[248px]"} sticky top-0 h-screen shrink-0 flex-col border-r border-sidebar-line bg-sidebar transition-[width] duration-200`}
     >
-      {/* Logo da clínica (Configurações) — sem logo, a inicial "C" */}
-      <div className={`mb-3 flex items-center ${collapsed ? "flex-col gap-2" : "gap-2 px-1"}`}>
-        <Link href="/" className="shrink-0" aria-label="Início">
-          {logoOk && !collapsed ? (
-            <span className="flex h-11 items-center rounded-xl bg-white px-2.5">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/api/clinic-settings/logo" alt="Logo da clínica" className="h-8 w-auto max-w-[150px] object-contain" onError={() => setLogoOk(false)} />
-            </span>
-          ) : (
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-soft font-display text-lg font-semibold text-sidebar-active-text">
-              C
-            </span>
-          )}
-        </Link>
+      {/* Cabeçalho: inicial + nome da clínica (texto, sem logo) */}
+      <div className={`flex items-center px-3 pt-5 pb-4 ${collapsed ? "flex-col gap-3" : "gap-2.5"}`}>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue to-blue-strong font-display text-[15px] font-semibold text-white shadow-md shadow-blue/25">
+          {clinicName.charAt(0).toUpperCase()}
+        </span>
+        {!collapsed && (
+          <div className="min-w-0 leading-tight">
+            <p className="truncate font-display text-[15px] font-semibold text-sidebar-heading">{clinicName}</p>
+            <p className="text-[12px] text-sidebar-text-muted">Gestão da clínica</p>
+          </div>
+        )}
         <button
           onClick={toggle}
-          className={`flex h-9 w-9 items-center justify-center rounded-lg text-sidebar-text-muted hover:bg-sidebar-hover hover:text-sidebar-text ${collapsed ? "" : "ml-auto"}`}
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sidebar-text-muted hover:bg-sidebar-hover hover:text-sidebar-text ${collapsed ? "" : "ml-auto"}`}
           aria-label={collapsed ? "Abrir menu" : "Recolher menu"}
           title={collapsed ? "Abrir menu" : "Recolher menu"}
         >
-          {collapsed ? <ChevronsRight size={18} /> : <ChevronsLeft size={18} />}
+          {collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
         </button>
       </div>
 
-      {/* Lembretes — em primeiro, com contador; abre o painel ao lado */}
-      <div className="relative">
+      {/* "+ Novo": atalho pra criar qualquer coisa — inclusive LEMBRETE */}
+      <div className="relative px-3 pb-3">
         <button
-          onClick={() => setRemindersOpen((v) => !v)}
-          aria-expanded={remindersOpen}
-          className={`${itemBase} w-full ${items.length ? "bg-warning-soft text-warning" : "text-sidebar-text-muted hover:bg-sidebar-hover hover:text-sidebar-text"}`}
+          onClick={() => setNewOpen((v) => !v)}
+          aria-expanded={newOpen}
+          aria-label="Criar novo"
+          className={`group relative flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue font-semibold text-white shadow-md shadow-blue/25 transition hover:brightness-110 ${collapsed ? "mx-auto !w-11" : ""}`}
         >
-          <Bell size={19} />
-          {!collapsed && <span className="text-[15px] font-medium">Lembretes</span>}
-          {items.length > 0 && (
-            <span
-              className={`rounded-full bg-warning px-1.5 text-center text-[12px] font-bold leading-5 text-white ${
-                collapsed ? "absolute -right-1 -top-1 min-w-[20px]" : "ml-auto min-w-[22px]"
-              }`}
-            >
-              {items.length}
-            </span>
-          )}
-          {collapsed && <Tooltip>Lembretes</Tooltip>}
+          <Plus size={18} strokeWidth={2.4} />
+          {!collapsed && <span className="text-[15px]">Novo</span>}
+          {collapsed && <Tooltip>Novo</Tooltip>}
         </button>
-        {remindersOpen && (
+        {newOpen && (
           <>
-            <button aria-label="Fechar lembretes" className="fixed inset-0 z-40 cursor-default" onClick={() => setRemindersOpen(false)} />
-            <ReminderPanel onClose={() => setRemindersOpen(false)} className="absolute left-full top-0 ml-3 w-96" />
+            <button aria-label="Fechar" className="fixed inset-0 z-40 cursor-default" onClick={() => setNewOpen(false)} />
+            <div className={`absolute z-50 w-64 rounded-2xl border border-line bg-surface p-1.5 shadow-2xl ${collapsed ? "left-full top-0 ml-2" : "left-3 right-3 top-full mt-1 w-auto"}`}>
+              {NEW_ACTIONS.map(({ href, label, hint, icon: Icon }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  onClick={() => setNewOpen(false)}
+                  className="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-surface-soft"
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-soft text-blue-strong">
+                    <Icon size={17} />
+                  </span>
+                  <span className="leading-tight">
+                    <span className="block text-[15px] font-medium text-ink">{label}</span>
+                    <span className="block text-[12px] text-ink-muted">{hint}</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
           </>
         )}
       </div>
 
-      <nav aria-label="Menu principal" className="flex flex-col gap-1">
-        {groups.map((g) => (
-          <div key={g.title} className="flex flex-col gap-1">
-            {collapsed ? (
-              <div className="mx-auto my-2 h-px w-8 bg-sidebar-line" />
-            ) : (
-              <p className="mt-4 mb-1 px-3 text-[12px] font-semibold uppercase tracking-[0.12em] text-sidebar-text-muted">{g.title}</p>
-            )}
-            {g.links.map(({ href, label, icon: Icon }) => {
-              const active = isActive(href, pathname);
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  aria-label={label}
-                  aria-current={active ? "page" : undefined}
-                  className={`${itemBase} ${
-                    active
-                      ? "bg-sidebar-active font-semibold text-sidebar-active-text shadow-[inset_3px_0_0_var(--blue)]"
-                      : "text-sidebar-text-muted hover:bg-sidebar-hover hover:text-sidebar-text"
-                  }`}
-                >
-                  <Icon size={19} strokeWidth={2} />
-                  {!collapsed && <span className="text-[15px]">{label}</span>}
-                  {collapsed && <Tooltip>{label}</Tooltip>}
-                </Link>
-              );
-            })}
-          </div>
-        ))}
+      <nav aria-label="Menu principal" className="flex-1 space-y-1 overflow-y-auto px-3 pb-4">
+        {item("/", "Início", LayoutDashboard)}
+        {item("/lembretes", "Lembretes", Bell, items.length)}
+        {groups.map((g) => {
+          const links = g.links.filter((l) => l.href !== "/");
+          if (links.length === 0) return null;
+          return (
+            <div key={g.title} className="space-y-1 pt-3">
+              {collapsed ? (
+                <div className="mx-auto mb-2 h-px w-7 bg-sidebar-line" />
+              ) : (
+                <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-sidebar-text-muted/80">{g.title}</p>
+              )}
+              {links.map((l) => item(l.href, l.label, l.icon))}
+            </div>
+          );
+        })}
       </nav>
 
-      <div className={`mt-auto flex border-t border-sidebar-line pt-3 ${collapsed ? "flex-col items-center gap-1" : "items-center gap-1 px-1"}`}>
+      {/* Rodapé: quem está logado + tema + sair */}
+      <div className={`border-t border-sidebar-line p-3 ${collapsed ? "flex flex-col items-center gap-2" : "flex items-center gap-2.5"}`}>
+        <UserAvatar userId={userId} name={userName} size={36} tone="sidebar" version={userId || "guest"} />
+        {!collapsed && (
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="truncate text-[14px] font-semibold text-sidebar-text">{userName}</p>
+            <p className="text-[12px] text-sidebar-text-muted">{ROLE_LABELS[userRole] ?? userRole}</p>
+          </div>
+        )}
         <ThemeToggle />
-        {!collapsed && <span className="text-sm text-sidebar-text-muted">Tema</span>}
         <button
           onClick={() => signOut({ callbackUrl: "/login" })}
-          className={`group relative flex h-11 items-center gap-2 rounded-xl px-3 text-sidebar-text-muted transition-colors hover:bg-danger-soft hover:text-danger ${
-            collapsed ? "w-11 justify-center px-0" : "ml-auto"
-          }`}
+          className="group relative flex h-9 w-9 items-center justify-center rounded-lg text-sidebar-text-muted transition-colors hover:bg-danger-soft hover:text-danger"
           aria-label="Sair"
+          title="Sair"
         >
-          <LogOut size={18} />
-          {!collapsed && <span className="text-sm font-medium">Sair</span>}
+          <LogOut size={17} />
           {collapsed && <Tooltip>Sair</Tooltip>}
         </button>
       </div>
@@ -267,18 +329,28 @@ function MobileTabBar({ links: all, pathname }: { links: NavLink[]; pathname: st
         <>
           <button aria-label="Fechar menu" onClick={() => setMoreOpen(false)} className="fixed inset-0 z-40 bg-ink/40 backdrop-blur-[2px]" />
           <div className="fixed inset-x-3 bottom-[calc(80px+env(safe-area-inset-bottom))] z-50 rounded-2xl bg-sidebar p-2 shadow-2xl">
-            <Link
-              href="/lembretes"
-              onClick={() => setMoreOpen(false)}
-              className={`flex min-h-[52px] items-center gap-3 rounded-xl px-4 text-[15px] font-medium ${
-                pathname.startsWith("/lembretes") ? "bg-sidebar-active text-sidebar-active-text" : "text-sidebar-text"
-              }`}
-            >
-              <Bell size={20} /> Lembretes
-              {items.length > 0 && (
-                <span className="ml-auto rounded-full bg-warning px-2 text-[12px] font-bold leading-5 text-white">{items.length}</span>
-              )}
-            </Link>
+            {/* Lembretes + atalho "+ Novo" lado a lado (dois links separados) */}
+            <div className="flex items-center gap-2">
+              <Link
+                href="/lembretes"
+                onClick={() => setMoreOpen(false)}
+                className={`flex min-h-[52px] flex-1 items-center gap-3 rounded-xl px-4 text-[15px] font-medium ${
+                  pathname.startsWith("/lembretes") ? "bg-sidebar-active text-sidebar-active-text" : "text-sidebar-text"
+                }`}
+              >
+                <Bell size={20} /> Lembretes
+                {items.length > 0 && (
+                  <span className="ml-auto rounded-full bg-warning px-2 text-[12px] font-bold leading-5 text-white">{items.length}</span>
+                )}
+              </Link>
+              <Link
+                href="/lembretes?novo=1"
+                onClick={() => setMoreOpen(false)}
+                className="mr-1 flex h-10 items-center rounded-xl bg-blue px-3 text-[14px] font-semibold text-white"
+              >
+                + Novo
+              </Link>
+            </div>
             {rest.map(({ href, label, icon: Icon }) => (
               <Link
                 key={href}

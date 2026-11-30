@@ -3,7 +3,8 @@
 // ao lado. Marcar como feito um lembrete que repete já cria o próximo.
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { BellRing, Check, RotateCcw, Trash2 } from "lucide-react";
 import { useReminders } from "@/components/reminders";
 
@@ -66,6 +67,14 @@ export function LembretesView({ userId, isAdmin, team }: { userId: string; isAdm
   const [notifyBefore, setNotifyBefore] = useState(0);
   const [audience, setAudience] = useState<string>("me");
   const [perm, setPerm] = useState<NotificationPermission | "unsupported">("default");
+  // Veio do "+ Novo → Lembrete" (?novo=1): já posiciona no formulário.
+  const wantsNew = useSearchParams().get("novo") === "1";
+  const titleRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!wantsNew) return;
+    titleRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    titleRef.current?.focus();
+  }, [wantsNew]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -255,7 +264,7 @@ export function LembretesView({ userId, isAdmin, team }: { userId: string; isAdm
           <h2 className="text-lg font-semibold text-ink">Novo lembrete</h2>
           <label className="block text-sm font-medium text-ink-muted">
             O que fazer
-            <input name="title" required minLength={2} maxLength={200} placeholder="Ex: Pagar conta de luz da clínica" className="input mt-1" />
+            <input ref={titleRef} name="title" required minLength={2} maxLength={200} placeholder="Ex: Pagar conta de luz da clínica" className="input mt-1" />
           </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-sm font-medium text-ink-muted">

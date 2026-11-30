@@ -60,7 +60,8 @@ export function UserMenu({ userId, userName, userRole }: { userId: string; userN
       {/* Sininho de lembretes no topo só no celular — no computador ele
           fica no menu lateral (item "Lembretes"). */}
       <ReminderBell className="mr-auto md:hidden" />
-      <div className="text-right leading-tight">
+      {/* No computador o nome/cargo já aparecem no rodapé do menu lateral. */}
+      <div className="text-right leading-tight md:hidden">
         <p className="text-sm font-medium text-ink">{userName}</p>
         <p className="text-xs text-ink-muted">{roleLabels[userRole] ?? userRole}</p>
       </div>

@@ -161,6 +161,10 @@ export function ReminderPanel({ onClose, className = "" }: { onClose: () => void
         </p>
       )}
 
+      <Link href="/lembretes?novo=1" onClick={onClose} className="btn-primary mb-3 !h-10 w-full">
+        + Novo lembrete
+      </Link>
+
       {items.length === 0 ? (
         <p className="py-6 text-center text-sm text-ink-muted">Nada pendente agora. 👍</p>
       ) : (
