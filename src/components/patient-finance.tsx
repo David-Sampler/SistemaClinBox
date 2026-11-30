@@ -4,8 +4,11 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { CreditCard, FileSpreadsheet, Pencil, Plus, Printer, StickyNote, Trash2, X } from "lucide-react";
+import { CreditCard, FileSpreadsheet, FileText, Pencil, Plus, Printer, StickyNote, Trash2, X } from "lucide-react";
 import { Modal } from "@/components/modal";
+import { BoletoActions } from "@/components/boleto-actions";
+import { boletoWhatsAppMessage, todayISO, toISODateBR } from "@/lib/boleto";
+import { WhatsAppLink } from "@/components/whatsapp-link";
 
 type BudgetItem = { description: string; tooth?: string; value: number };
 type Budget = {
@@ -26,7 +29,34 @@ type Payment = {
   status: "pendente" | "pago" | "atrasado" | "cancelado";
   budget?: { _id: string; items: BudgetItem[]; status: string } | string;
   notes?: string;
+  installment?: { number: number; total: number };
+  boleto?: { asaasId: string; url: string; barcode?: string; paidAt?: string; netValue?: number };
+  asaasInstallment?: string; // parcelas do mesmo carnê têm o mesmo ID
 };
+
+const isOpen = (p: Payment) => p.status === "pendente" || p.status === "atrasado";
+// Atrasado = em aberto e o vencimento já passou (o próprio dia ainda vale).
+const isLate = (p: Payment) => isOpen(p) && toISODateBR(p.dueDate) < todayISO();
+
+// Divide o total em N parcelas do mesmo jeito que o Asaas: valor cheio
+// em centavos e o que sobrar vai pra ÚLTIMA parcela.
+function splitInstallments(total: number, count: number) {
+  const cents = Math.round(total * 100);
+  const base = Math.floor(cents / count);
+  return Array.from({ length: count }, (_, i) => (i === count - 1 ? cents - base * (count - 1) : base) / 100);
+}
+
+// Soma N meses a uma data "AAAA-MM-DD" sem pular mês (31/01 + 1 mês =
+// 28/02, não 03/03) — só pra prévia; as datas reais vêm do Asaas.
+function addMonths(iso: string, n: number) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const target = new Date(Date.UTC(y, m - 1 + n, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(d, lastDay));
+  return target.toISOString().slice(0, 10);
+}
+
+const fmtDate = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString("pt-BR");
 
 // Resumo dos itens de um orçamento numa linha só, pra usar como
 // "descrição do serviço" em pagamentos vinculados a ele — sem isso, um
@@ -119,9 +149,13 @@ const methodLabels: Record<string, string> = {
 export function PatientFinance({
   patientId,
   dentists,
+  patientName,
+  patientPhone,
 }: {
   patientId: string;
   dentists: { id: string; name: string }[];
+  patientName: string;
+  patientPhone?: string;
 }) {
   // Excluir orçamento/pagamento apaga de vez (sem volta) — só admin, ver
   // a mesma trava em src/app/api/budgets/[id]/route.ts e
@@ -136,6 +170,7 @@ export function PatientFinance({
   const [editingBudget, setEditingBudget] = useState<Budget | null>(null);
   const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
   const [financeError, setFinanceError] = useState<string | null>(null);
+  const [showBoletoForm, setShowBoletoForm] = useState(false);
 
   useEffect(() => {
     loadAll();
@@ -210,21 +245,56 @@ export function PatientFinance({
     }
   }
 
-  async function markAsPaid(id: string) {
-    await fetch(`/api/payments/${id}`, {
+  async function markAsPaid(p: Payment) {
+    // Parcela com boleto paga NA CLÍNICA: o boleto é baixado no Asaas
+    // (senão o paciente ainda conseguiria pagar de novo pelo banco).
+    if (p.boleto && !confirm("Marcar como pago aqui na clínica? O boleto desta parcela será baixado no Asaas e não poderá mais ser pago pelo banco.")) {
+      return;
+    }
+    setFinanceError(null);
+    const res = await fetch(`/api/payments/${p._id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: "pago", paidDate: new Date().toISOString() }),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setFinanceError(typeof data.error === "string" ? data.error : "Não foi possível marcar como pago.");
+    }
+    loadAll();
+  }
+
+  async function handleCancelCarne(installmentId: string) {
+    if (
+      !confirm(
+        "Cancelar todas as parcelas EM ABERTO deste carnê? Os boletos delas são cancelados no Asaas. As parcelas já pagas continuam como estão."
+      )
+    ) {
+      return;
+    }
+    setFinanceError(null);
+    const res = await fetch(`/api/boleto-installments/${installmentId}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setFinanceError(typeof data.error === "string" ? data.error : "Não foi possível cancelar o carnê.");
+    } else if (data.failed?.length) {
+      setFinanceError(`Não deu pra cancelar a(s) parcela(s) ${data.failed.join(", ")} — confira se já foram pagas.`);
+    }
     loadAll();
   }
 
   async function handleDeletePayment(id: string) {
-    if (!confirm("Excluir este pagamento? Essa ação não pode ser desfeita.")) return;
+    const p = payments.find((x) => x._id === id);
+    const msg =
+      p?.boleto && p && isOpen(p)
+        ? "Excluir esta parcela? O boleto dela é cancelado no Asaas. Essa ação não pode ser desfeita."
+        : "Excluir este pagamento? Essa ação não pode ser desfeita.";
+    if (!confirm(msg)) return;
     setFinanceError(null);
     const res = await fetch(`/api/payments/${id}`, { method: "DELETE" });
     if (!res.ok) {
-      setFinanceError("Não foi possível excluir o pagamento.");
+      const data = await res.json().catch(() => ({}));
+      setFinanceError(typeof data.error === "string" ? data.error : "Não foi possível excluir o pagamento.");
       return;
     }
     loadAll();
@@ -329,7 +399,7 @@ export function PatientFinance({
                   {/* cabeçalho */}
                   <div className="flex items-start justify-between gap-3 border-b border-line-soft bg-surface-soft px-5 pt-4 pb-4">
                     <div className="min-w-0">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
+                      <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
                         Valor total
                       </p>
                       <p className="font-display text-[1.7rem] font-semibold tracking-tight text-ink tabular leading-none mt-1">
@@ -388,13 +458,13 @@ export function PatientFinance({
                         key={idx}
                         className="flex items-start gap-3 rounded-lg px-3 py-2 text-sm transition-colors hover:bg-surface-soft"
                       >
-                        <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-soft text-[10px] font-bold text-ink-faint tabular ring-1 ring-line-soft">
+                        <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-soft text-[12px] font-bold text-ink-faint tabular ring-1 ring-line-soft">
                           {idx + 1}
                         </span>
                         <span className="min-w-0 flex-1 text-ink-muted">
                           {i.description}
                           {i.tooth && (
-                            <span className="ml-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-blue-soft px-1 text-[10px] font-bold text-blue-strong align-middle">
+                            <span className="ml-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-blue-soft px-1 text-[12px] font-bold text-blue-strong align-middle">
                               {i.tooth}
                             </span>
                           )}
@@ -406,7 +476,7 @@ export function PatientFinance({
 
                   {b.notes && (
                     <div className="mx-5 mb-5 mt-1 rounded-xl bg-surface-soft px-4 py-3">
-                      <p className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
+                      <p className="mb-1 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
                         <StickyNote size={13} className="shrink-0" />
                         Observações
                       </p>
@@ -427,14 +497,30 @@ export function PatientFinance({
             <CreditCard size={17} className="text-ink-faint" />
             Pagamentos
           </h3>
-          <button
-            onClick={() => setShowPaymentForm((v) => !v)}
-            className="flex items-center gap-1 text-sm text-blue hover:underline"
-          >
-            {showPaymentForm ? <X size={14} /> : <Plus size={14} />}
-            {showPaymentForm ? "Cancelar" : "Novo pagamento"}
-          </button>
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setShowBoletoForm(true)}
+              className="flex items-center gap-1 text-sm text-blue hover:underline"
+            >
+              <FileText size={14} /> Gerar boletos
+            </button>
+            <button
+              onClick={() => setShowPaymentForm((v) => !v)}
+              className="flex items-center gap-1 text-sm text-blue hover:underline"
+            >
+              {showPaymentForm ? <X size={14} /> : <Plus size={14} />}
+              {showPaymentForm ? "Cancelar" : "Novo pagamento"}
+            </button>
+          </div>
         </div>
+
+        <CarneSummaries
+          payments={payments}
+          isAdmin={isAdmin}
+          onCancel={handleCancelCarne}
+          patientName={patientName}
+          patientPhone={patientPhone}
+        />
 
         {showPaymentForm && (
           <form onSubmit={handlePaymentSubmit} className="bg-surface-soft rounded-xl p-5 sm:p-6 space-y-4">
@@ -500,32 +586,69 @@ export function PatientFinance({
               const serviceLabel = budgetRef ? itemsSummary(budgetRef.items) : p.notes;
               return (
               <li key={p._id} className="flex items-center justify-between px-5 py-4 text-sm gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <p className="font-medium text-ink">{currency(p.amount)}</p>
+                    {p.installment && p.installment.total > 1 && (
+                      <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-blue-soft text-blue-strong tabular">
+                        Parcela {p.installment.number}/{p.installment.total}
+                      </span>
+                    )}
                     {!budgetRef && (
-                      <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-brass-soft text-brass">
+                      <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-brass-soft text-brass">
                         Avulso
                       </span>
                     )}
                   </div>
                   {serviceLabel && <p className="text-ink-muted">{serviceLabel}</p>}
                   <p className="text-ink-faint text-xs">
-                    {methodLabels[p.method] ?? p.method} · vence {new Date(p.dueDate).toLocaleDateString("pt-BR")}
+                    {methodLabels[p.method] ?? p.method} · vence {fmtDate(p.dueDate)}
+                    {p.status === "pago" && p.boleto?.paidAt && <> · pago em {fmtDate(p.boleto.paidAt)}</>}
                   </p>
+                  {p.boleto && isOpen(p) && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <BoletoActions url={p.boleto.url} barcode={p.boleto.barcode} compact />
+                      <WhatsAppLink
+                        phone={patientPhone}
+                        label="Enviar no WhatsApp"
+                        className="!px-2 !py-1 !text-[12px] !rounded-md"
+                        message={boletoWhatsAppMessage(patientName, [
+                          {
+                            number: p.installment?.number,
+                            total: p.installment?.total,
+                            amount: p.amount,
+                            dueDate: p.dueDate,
+                            url: p.boleto.url,
+                            barcode: p.boleto.barcode,
+                          },
+                        ])}
+                      />
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {p.status === "pago" ? (
                     <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-success-soft text-success">
                       Pago
                     </span>
+                  ) : p.status === "cancelado" ? (
+                    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-neutral-soft text-ink-faint">
+                      Cancelado
+                    </span>
                   ) : (
-                    <button
-                      onClick={() => markAsPaid(p._id)}
-                      className="text-xs font-medium px-2 py-1 rounded-full bg-warning-soft text-warning hover:opacity-80"
-                    >
-                      Marcar como pago
-                    </button>
+                    <>
+                      {isLate(p) && (
+                        <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-danger-soft text-danger">
+                          Atrasado
+                        </span>
+                      )}
+                      <button
+                        onClick={() => markAsPaid(p)}
+                        className="text-xs font-medium px-2 py-1 rounded-full bg-warning-soft text-warning hover:opacity-80"
+                      >
+                        Marcar como pago
+                      </button>
+                    </>
                   )}
                   <button
                     onClick={() => setEditingPayment(p)}
@@ -559,6 +682,18 @@ export function PatientFinance({
           onClose={() => setEditingBudget(null)}
           onSaved={() => {
             setEditingBudget(null);
+            loadAll();
+          }}
+        />
+      )}
+
+      {showBoletoForm && (
+        <GenerateBoletosModal
+          patientId={patientId}
+          budgets={budgets}
+          onClose={() => setShowBoletoForm(false)}
+          onDone={() => {
+            setShowBoletoForm(false);
             loadAll();
           }}
         />
@@ -796,4 +931,257 @@ function EditPaymentModal({
       </form>
     </Modal>
   );
+}
+
+// Resumo de cada CARNÊ (parcelas com o mesmo ID de parcelamento do
+// Asaas): quantas pagas, quanto falta, próximo vencimento e atrasos.
+function CarneSummaries({
+  payments,
+  isAdmin,
+  onCancel,
+  patientName,
+  patientPhone,
+}: {
+  payments: Payment[];
+  isAdmin: boolean;
+  onCancel: (installmentId: string) => void;
+  patientName: string;
+  patientPhone?: string;
+}) {
+  const groups = new Map<string, Payment[]>();
+  for (const p of payments) {
+    if (!p.asaasInstallment) continue;
+    groups.set(p.asaasInstallment, [...(groups.get(p.asaasInstallment) ?? []), p]);
+  }
+  if (groups.size === 0) return null;
+
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {[...groups.entries()].map(([id, parcels]) => {
+        const total = parcels[0].installment?.total ?? parcels.length;
+        const paid = parcels.filter((p) => p.status === "pago");
+        const open = parcels.filter(isOpen).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+        const late = open.filter(isLate);
+        const sum = (list: Payment[]) => list.reduce((s, p) => s + p.amount, 0);
+        const pct = Math.round((paid.length / total) * 100);
+        return (
+          <div key={id} className="rounded-xl bg-surface ring-1 ring-line p-4 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-faint">Carnê de boletos</p>
+                <p className="font-semibold text-ink tabular">
+                  {total}x · {currency(sum(parcels))}
+                </p>
+              </div>
+              {late.length > 0 ? (
+                <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-danger-soft text-danger">
+                  {late.length} atrasada{late.length > 1 ? "s" : ""}
+                </span>
+              ) : open.length === 0 ? (
+                <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-success-soft text-success">Quitado</span>
+              ) : null}
+            </div>
+            <div className="h-1.5 rounded-full bg-surface-soft overflow-hidden">
+              <div className="h-full bg-success rounded-full" style={{ width: `${pct}%` }} />
+            </div>
+            <div className="flex justify-between text-xs text-ink-muted tabular">
+              <span>
+                {paid.length} de {total} pagas · {currency(sum(paid))}
+              </span>
+              <span>Falta {currency(sum(open))}</span>
+            </div>
+            {open[0] && <p className="text-xs text-ink-faint">Próximo vencimento: {fmtDate(open[0].dueDate)}</p>}
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {/* Todos os boletos em aberto numa mensagem só — o jeito
+                  de mandar o carnê inteiro logo depois de emitir. */}
+              {open.some((p) => p.boleto) ? (
+                <WhatsAppLink
+                  phone={patientPhone}
+                  label={open.length > 1 ? `Enviar ${open.length} boletos no WhatsApp` : "Enviar no WhatsApp"}
+                  className="!px-2.5 !py-1.5 !text-xs !rounded-lg"
+                  message={boletoWhatsAppMessage(
+                    patientName,
+                    open
+                      .filter((p) => p.boleto)
+                      .map((p) => ({
+                        number: p.installment?.number,
+                        total: p.installment?.total,
+                        amount: p.amount,
+                        dueDate: p.dueDate,
+                        url: p.boleto!.url,
+                        barcode: p.boleto!.barcode,
+                      }))
+                  )}
+                />
+              ) : (
+                <span />
+              )}
+              {isAdmin && open.length > 0 && (
+                <button onClick={() => onCancel(id)} className="text-[12px] text-ink-faint hover:text-danger hover:underline">
+                  Cancelar parcelas em aberto
+                </button>
+              )}
+            </div>
+            {!patientPhone && open.length > 0 && (
+              <p className="text-[12px] text-warning">Paciente sem telefone — cadastre na aba Dados pra enviar no WhatsApp.</p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Formulário de GERAR BOLETOS: valor total, em quantas vezes e o 1º
+// vencimento — os outros caem no mesmo dia dos meses seguintes. Mostra a
+// prévia de todas as parcelas antes de emitir.
+function GenerateBoletosModal({
+  patientId,
+  budgets,
+  onClose,
+  onDone,
+}: {
+  patientId: string;
+  budgets: Budget[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const approved = budgets.filter((b) => b.status === "aprovado");
+  const [budgetId, setBudgetId] = useState(approved[0]?._id ?? "");
+  const [total, setTotal] = useState(approved[0] ? String(approved[0].total) : "");
+  const [count, setCount] = useState(10);
+  const [firstDue, setFirstDue] = useState(plusDays(7));
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const totalValue = Number(total.replace(",", ".")) || 0;
+  const values = totalValue > 0 ? splitInstallments(totalValue, count) : [];
+  const tooSmall = totalValue > 0 && totalValue / count < 5;
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!budgetId && !notes.trim()) {
+      setError("Sem orçamento vinculado, descreva o que está sendo cobrado.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const res = await fetch(`/api/patients/${patientId}/boletos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ totalValue, count, firstDueDate: firstDue, budget: budgetId || undefined, notes: notes || undefined }),
+    });
+    setSaving(false);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(typeof data.error === "string" ? data.error : "Não foi possível gerar os boletos.");
+      return;
+    }
+    onDone();
+  }
+
+  return (
+    <Modal title="Gerar boletos" onClose={onClose} wide>
+      <form onSubmit={submit} className="space-y-4">
+        <div>
+          <label className="block text-xs font-medium text-ink-muted mb-1">Orçamento</label>
+          <select
+            value={budgetId}
+            onChange={(e) => {
+              setBudgetId(e.target.value);
+              const b = budgets.find((x) => x._id === e.target.value);
+              if (b) setTotal(String(b.total));
+            }}
+            className="input"
+          >
+            <option value="">Nenhum — cobrança avulsa</option>
+            {budgets.map((b) => (
+              <option key={b._id} value={b._id}>
+                {currency(b.total)} · {b.status} · {itemsSummary(b.items).slice(0, 60)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-ink-muted mb-1">
+            Descrição no boleto{" "}
+            <span className="text-ink-faint font-normal">{budgetId ? "(opcional — padrão: itens do orçamento)" : "(obrigatória)"}</span>
+          </label>
+          <input value={notes} onChange={(e) => setNotes(e.target.value)} className="input" placeholder="Ex: Tratamento ortodôntico" />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-ink-muted mb-1">Valor total</label>
+            <input
+              inputMode="decimal"
+              value={total}
+              onChange={(e) => setTotal(e.target.value.replace(/[^\d.,]/g, ""))}
+              required
+              className="input tabular"
+              placeholder="0,00"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-ink-muted mb-1">Parcelas</label>
+            <select value={count} onChange={(e) => setCount(Number(e.target.value))} className="input">
+              {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>
+                  {n}x{totalValue > 0 ? ` de ${currency(splitInstallments(totalValue, n)[0])}` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-ink-muted mb-1">1º vencimento</label>
+            <input
+              type="date"
+              value={firstDue}
+              min={todayISO()}
+              onChange={(e) => setFirstDue(e.target.value)}
+              required
+              className="input"
+            />
+          </div>
+        </div>
+
+        {values.length > 0 && (
+          <div className="rounded-lg bg-surface-soft p-3">
+            <p className="text-xs font-medium text-ink-muted mb-2">
+              Prévia — os demais vencem no mesmo dia dos meses seguintes
+            </p>
+            <ul className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1 text-xs tabular max-h-40 overflow-y-auto">
+              {values.map((v, i) => (
+                <li key={i} className="flex justify-between gap-2">
+                  <span className="text-ink-faint">
+                    {i + 1}/{count} · {fmtDate(addMonths(firstDue, i))}
+                  </span>
+                  <span className="text-ink">{currency(v)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {tooSmall && <p className="text-sm text-warning">Cada parcela precisa ser de pelo menos R$ 5,00.</p>}
+        {error && <p className="text-sm text-danger">{error}</p>}
+
+        <div className="flex items-center justify-between gap-3 border-t border-line pt-4">
+          <p className="text-xs text-ink-faint">
+            Os {count > 1 ? `${count} boletos são emitidos` : "boleto é emitido"} agora no Asaas, com Pix junto. Cada
+            parcela vira &quot;Pago&quot; sozinha quando o paciente paga.
+          </p>
+          <button type="submit" disabled={saving || tooSmall || totalValue <= 0} className="btn-primary shrink-0">
+            {saving ? "Emitindo..." : `Emitir ${count > 1 ? `${count} boletos` : "boleto"}`}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function plusDays(n: number) {
+  return new Date(Date.now() + n * 864e5).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 }

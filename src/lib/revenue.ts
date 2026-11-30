@@ -19,11 +19,16 @@ export type RevenueEntry = {
   // Só vem preenchido pra "sale" — dá pro detalhe mostrar item a item em
   // vez de só a frase resumida de "description".
   items?: { name: string; quantity: number; unitPrice: number; subtotal: number }[];
+  discount?: number; // só "sale" — desconto em R$ já descontado de "total"
   method: string;
+  // Só "sale" com pagamento dividido (2+ formas).
+  payments?: { method: string; amount: number }[];
   status: "pago" | "pendente" | "cancelada";
   flow?: "entrada" | "saida";
   total: number;
   createdAt: string;
+  // Só em venda paga com boleto emitido pelo Asaas.
+  boleto?: { url: string; barcode?: string; dueDate: string; paidAt?: string; netValue?: number };
 };
 
 // Payment tem 4 status (inclui "atrasado", que Sale não tem) — aqui vira
@@ -86,11 +91,22 @@ export async function getCombinedRevenue({
       patientName: patient?.name,
       description: saleDescription(s.items),
       items: s.items.map((i) => ({ name: i.name, quantity: i.quantity, unitPrice: i.unitPrice, subtotal: i.subtotal })),
+      discount: s.discount || undefined,
       method: s.method,
+      payments: s.payments?.length ? s.payments.map((p) => ({ method: p.method, amount: p.amount })) : undefined,
       status: s.status === "cancelada" ? "cancelada" : s.status === "pendente" ? "pendente" : "pago",
       flow: s.flow ?? "entrada",
       total: normalizedTotal,
       createdAt: (s.createdAt as Date).toISOString(),
+      boleto: s.boleto?.url
+        ? {
+            url: s.boleto.url,
+            barcode: s.boleto.barcode,
+            dueDate: new Date(s.boleto.dueDate).toISOString(),
+            paidAt: s.boleto.paidAt ? new Date(s.boleto.paidAt).toISOString() : undefined,
+            netValue: s.boleto.netValue,
+          }
+        : undefined,
     };
   });
 

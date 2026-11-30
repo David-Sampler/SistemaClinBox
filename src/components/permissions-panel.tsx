@@ -18,6 +18,11 @@ const PERMISSION_ITEMS: { key: PermissionKey; label: string; description: string
   },
   { key: "catalog", label: "Catálogo", description: "Criar, editar e desativar serviços e produtos" },
   { key: "deletePatients", label: "Excluir pacientes", description: "Desativar o cadastro de um paciente" },
+  {
+    key: "finance",
+    label: "Financeiro",
+    description: "Ver faturamento, recebimentos, despesas e relatórios (lançar venda em \"Nova venda\" continua liberado)",
+  },
 ];
 
 const roleColumnLabels: Record<"dentist" | "staff", string> = { dentist: "Dentista", staff: "Recepção" };

@@ -464,7 +464,7 @@ export function AgendaView({
         {TYPE_OPTIONS.map((t) => (
           <span
             key={t.value}
-            className="inline-flex items-center gap-1.5 rounded-full bg-surface-soft px-2 py-1 text-[11px] font-medium text-ink-muted"
+            className="inline-flex items-center gap-1.5 rounded-full bg-surface-soft px-2 py-1 text-[12px] font-medium text-ink-muted"
           >
             <span className={`w-2 h-2 rounded-full shrink-0 ${TYPE_DOT_COLORS[t.value]}`} />
             {t.label}
@@ -494,7 +494,7 @@ export function AgendaView({
                 {hours.map((h, i) => (
                   <span
                     key={h}
-                    className="absolute right-2 -translate-y-1/2 text-[11px] text-ink-faint tabular"
+                    className="absolute right-2 -translate-y-1/2 text-[12px] text-ink-faint tabular"
                     style={{ top: i * HOUR_PX }}
                   >
                     {String(h).padStart(2, "0")}:00
@@ -517,7 +517,7 @@ export function AgendaView({
                         title="Ir para a próxima consulta desse dentista"
                         className="w-full h-11 border-b border-line flex items-center gap-2 px-3 sticky top-0 bg-surface z-10 hover:bg-surface-soft transition-colors"
                       >
-                        <div className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-soft text-blue-strong text-[11px] font-semibold">
+                        <div className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-soft text-blue-strong text-[12px] font-semibold">
                           {dentist.name
                             .split(" ")
                             .map((part) => part[0])
@@ -567,7 +567,7 @@ export function AgendaView({
                           isTodayCol ? "bg-blue-soft text-blue-strong" : "bg-surface hover:bg-surface-soft text-ink"
                         }`}
                       >
-                        <span className="text-[11px] uppercase leading-none opacity-80">
+                        <span className="text-[12px] uppercase leading-none opacity-80">
                           {format(day, "EEE", { locale: ptBR }).replace(".", "")}
                         </span>
                         {isTodayCol ? (
@@ -697,7 +697,7 @@ export function AgendaView({
       {selected && (
         <SidePanel onClose={() => setSelected(null)}>
           <div className="mb-4 rounded-2xl bg-surface-soft/50 p-3">
-            <p className="text-[10px] uppercase tracking-[0.16em] text-ink-faint mb-2">Consulta</p>
+            <p className="text-[12px] uppercase tracking-[0.16em] text-ink-faint mb-2">Consulta</p>
             <div className="flex items-center gap-3">
               <PatientAvatar name={selected.patient?.name ?? selected.patientName ?? "?"} size={40} />
               <h3 className="font-display text-xl font-semibold text-ink flex-1">
@@ -856,7 +856,7 @@ export function AgendaView({
                 // "flex justify-between" das outras linhas só funciona
                 // bem pra valores curtos de uma linha só).
                 <div className="pt-3 border-t border-line">
-                  <dt className="text-ink-muted mb-1 text-[11px] uppercase tracking-[0.12em]">Procedimento</dt>
+                  <dt className="text-ink-muted mb-1 text-[12px] uppercase tracking-[0.12em]">Procedimento</dt>
                   <dd className="text-ink font-medium whitespace-pre-wrap leading-relaxed">{selected.procedure}</dd>
                 </div>
               )}
@@ -953,7 +953,7 @@ function NowLine({ top }: { top: number }) {
 function NowTimeLabel({ top, now }: { top: number; now: Date }) {
   return (
     <span
-      className="absolute right-1 -translate-y-1/2 text-[10px] font-semibold text-white bg-danger rounded px-1 py-px tabular z-20 pointer-events-none"
+      className="absolute right-1 -translate-y-1/2 text-[12px] font-semibold text-white bg-danger rounded px-1 py-px tabular z-20 pointer-events-none"
       style={{ top }}
     >
       {now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
@@ -1040,14 +1040,14 @@ function AppointmentBlock({
       className={`absolute z-10 hover:z-20 ${usesLanes ? "px-1" : "left-1 right-1 px-2"} py-1.5 rounded-xl border-l-4 text-left overflow-hidden shadow-sm shadow-ink/[0.04] hover:brightness-95 hover:shadow-md hover:scale-[1.01] transition-[filter,box-shadow,transform] ${compact ? "py-1" : "py-1.5"} ${borderColor} ${statusStyle.bg} ${statusStyle.text}`}
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        <p className={`font-semibold leading-tight truncate inline-flex items-center gap-1.5 ${compact ? "text-[10px]" : "text-[11px]"}`}>
+        <p className={`font-semibold leading-tight truncate inline-flex items-center gap-1.5 ${compact ? "text-[12px]" : "text-[12px]"}`}>
           {overdue && <Clock3 size={11} className="shrink-0 text-warning" />}
           {appt.type && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${TYPE_DOT_COLORS[appt.type] ?? "bg-ink-faint"}`} />}
           <span className="truncate">{start.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
           {!compact && <span className="truncate">· {appt.patient?.name ?? appt.patientName ?? "Paciente"}</span>}
         </p>
         {compact && (
-          <p className="text-[10px] leading-tight truncate font-medium opacity-95">
+          <p className="text-[12px] leading-tight truncate font-medium opacity-95">
             {appt.patient?.name ?? appt.patientName ?? "Paciente"}
           </p>
         )}
@@ -1057,7 +1057,7 @@ function AppointmentBlock({
           </div>
         )}
         {appt.procedure && (
-          <p className={`leading-snug whitespace-normal break-words opacity-90 font-medium ${compact ? "text-[9px]" : "text-[10.5px]"}`}>
+          <p className={`leading-snug whitespace-normal break-words opacity-90 font-medium ${compact ? "text-[11px]" : "text-[10.5px]"}`}>
             {appt.procedure}
           </p>
         )}
@@ -1069,7 +1069,7 @@ function AppointmentBlock({
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">{label}</label>
+      <label className="block text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-muted">{label}</label>
       {children}
     </div>
   );
@@ -1109,12 +1109,12 @@ function PatientField({
   return (
     <div>
       <div className="flex items-center justify-between mb-1.5 gap-2">
-        <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">Paciente</label>
+        <label className="block text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-muted">Paciente</label>
         <div className="inline-flex rounded-lg bg-surface p-0.5">
           <button
             type="button"
             onClick={() => setMode("existing")}
-            className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
+            className={`rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
               mode === "existing" ? "bg-blue text-white" : "text-ink-muted"
             }`}
           >
@@ -1123,7 +1123,7 @@ function PatientField({
           <button
             type="button"
             onClick={() => setMode("new")}
-            className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
+            className={`rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
               mode === "new" ? "bg-blue text-white" : "text-ink-muted"
             }`}
           >

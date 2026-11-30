@@ -8,11 +8,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { requireSession } from "@/lib/api-auth";
+import { requirePermission } from "@/lib/permissions";
 import { getCombinedRevenue } from "@/lib/revenue";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireSession();
+  const { session, error } = await requireSession();
   if (error) return error;
+  // Lista com valores da clínica inteira — só quem tem acesso ao Financeiro.
+  const denied = await requirePermission(session!.user.role, "finance");
+  if (denied) return denied;
 
   await connectDB();
   const limit = Number(req.nextUrl.searchParams.get("limit") || 50);

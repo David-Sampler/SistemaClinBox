@@ -168,7 +168,7 @@ export function PatientDocuments({ patientId }: { patientId: string }) {
                           </div>
                           <div className="p-2">
                             <p className="text-xs font-medium text-ink truncate">{a.filename}</p>
-                            <p className="text-[11px] text-ink-faint">{formatSize(a.size)}</p>
+                            <p className="text-[12px] text-ink-faint">{formatSize(a.size)}</p>
                           </div>
                         </button>
                       ) : (
@@ -178,7 +178,7 @@ export function PatientDocuments({ patientId }: { patientId: string }) {
                           </div>
                           <div className="p-2">
                             <p className="text-xs font-medium text-ink truncate">{a.filename}</p>
-                            <p className="text-[11px] text-ink-faint">{formatSize(a.size)}</p>
+                            <p className="text-[12px] text-ink-faint">{formatSize(a.size)}</p>
                           </div>
                         </a>
                       )}

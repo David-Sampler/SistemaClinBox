@@ -21,8 +21,15 @@ export default auth((req) => {
   // ClinBox — a segurança dele vem da verificação de token/assinatura
   // feita dentro da própria rota (src/app/api/whatsapp/webhook/route.ts).
   const isWhatsAppWebhook = req.nextUrl.pathname.startsWith("/api/whatsapp/webhook");
+  // Ping de monitoramento (ver src/app/api/health/route.ts): quem chama é
+  // um serviço de cron externo, não uma pessoa logada — e ele não expõe
+  // nenhum dado, só confirma que o sistema está no ar.
+  const isHealthCheck = req.nextUrl.pathname.startsWith("/api/health");
+  // Webhook do Asaas (boleto pago): quem chama é o Asaas — a segurança vem
+  // do token conferido em src/app/api/asaas/webhook/route.ts.
+  const isAsaasWebhook = req.nextUrl.pathname.startsWith("/api/asaas/webhook");
 
-  if (isPublic || isApiAuth || isWhatsAppWebhook) return NextResponse.next();
+  if (isPublic || isApiAuth || isWhatsAppWebhook || isHealthCheck || isAsaasWebhook) return NextResponse.next();
 
   // Se não há sessão (usuário não logado), manda para o login,
   // guardando a página que ele tentou acessar para voltar depois do login.

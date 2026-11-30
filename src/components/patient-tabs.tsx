@@ -83,7 +83,7 @@ export function PatientTabs({
         {tab === "prontuario" && <ClinicalRecords patientId={patientId} dentists={dentists} />}
         {tab === "documentos" && <PatientDocuments patientId={patientId} />}
         {tab === "emitir" && <ClinicDocuments patientId={patientId} patientName={patient.name} dentists={dentists} />}
-        {tab === "financeiro" && <PatientFinance patientId={patientId} dentists={dentists} />}
+        {tab === "financeiro" && <PatientFinance patientId={patientId} dentists={dentists} patientName={patient.name} patientPhone={patient.phone} />}
         {tab === "dados" && <PatientEditForm patient={patient} />}
       </div>
     </div>

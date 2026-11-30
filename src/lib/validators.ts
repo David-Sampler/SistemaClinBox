@@ -178,8 +178,25 @@ export const saleSchema = z.object({
   patient: z.string().optional().transform((v) => v || undefined),
   items: z.array(saleItemSchema).min(1, "Adicione ao menos um item"),
   flow: z.enum(["entrada", "saida"]).optional().default("entrada"),
-  method: z.enum(["dinheiro", "cartao_credito", "cartao_debito", "pix", "boleto", "convenio"]),
+  // "convenio" saiu da tela de Vendas — vendas antigas com convênio
+  // continuam no banco (o modelo Sale ainda aceita), só não dá pra criar nova.
+  method: z.enum(["dinheiro", "cartao_credito", "cartao_debito", "pix", "boleto"]),
+  // Pagamento dividido em 2+ formas. Boleto não entra em divisão (ele é
+  // emitido pelo valor total e tem fluxo próprio).
+  payments: z
+    .array(
+      z.object({
+        method: z.enum(["dinheiro", "cartao_credito", "cartao_debito", "pix"]),
+        amount: z.number().positive(),
+      })
+    )
+    .max(4)
+    .optional(),
   status: z.enum(["pago", "pendente"]).optional(),
+  // Desconto em R$ sobre a venda inteira (a tela converte % em R$ antes).
+  discount: z.number().min(0).optional(),
+  // Vencimento do boleto ("AAAA-MM-DD") — só usado quando method = "boleto".
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 export const userSchema = z.object({

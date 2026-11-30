@@ -10,6 +10,7 @@ import { Patient } from "@/models/Patient";
 import { Appointment } from "@/models/Appointment";
 import { Payment } from "@/models/Payment";
 import { Sale } from "@/models/Sale";
+import { hasPermission } from "@/lib/permissions";
 import { getCombinedRevenue } from "@/lib/revenue";
 import {
   Users,
@@ -259,6 +260,9 @@ export default async function DashboardHome() {
 
   const userName = session?.user?.name ?? "Usuário";
   const userId = session?.user?.id ?? "";
+  // Sem acesso ao Financeiro (Equipe → Permissões): esconde faturamento
+  // e o bloco de vendas do painel — a pessoa ainda lança venda.
+  const canFinance = await hasPermission(session?.user?.role, "finance");
   // "timeZone" explícito: funciona certo não importa o fuso configurado
   // no processo do servidor (ver src/lib/timezone.ts pro porquê disso importar).
   const todayLabel = new Date().toLocaleDateString("pt-BR", {
@@ -286,7 +290,7 @@ export default async function DashboardHome() {
               className="ring-2 ring-surface-soft"
             />
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-ink-faint">Painel da clínica</p>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.22em] text-ink-faint">Painel da clínica</p>
               <h1 className="mt-1 font-display text-3xl font-semibold text-ink">
                 {greeting()}, {userName.split(" ")[0]}!
               </h1>
@@ -294,10 +298,12 @@ export default async function DashboardHome() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+          <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
             <span className="rounded-full bg-surface-soft px-3 py-1.5">{todayAppointments.length} consultas hoje</span>
             <span className="rounded-full bg-surface-soft px-3 py-1.5">{pendingCount} pendências</span>
-            <span className="rounded-full bg-surface-soft px-3 py-1.5">{currency(receivedTotal)} este mês</span>
+            {canFinance && (
+              <span className="rounded-full bg-surface-soft px-3 py-1.5">{currency(receivedTotal)} este mês</span>
+            )}
           </div>
         </div>
 
@@ -336,7 +342,11 @@ export default async function DashboardHome() {
         <QuickAction href="/pacientes/novo" icon={UserPlus} label="Novo paciente" />
         <QuickAction href="/agenda?novo=1" icon={CalendarPlus} label="Novo agendamento" />
         <QuickAction href="/servicos" icon={Stethoscope} label="Catálogo de serviços" />
-        <QuickAction href="/financeiro" icon={Wallet} label="Financeiro" />
+        {canFinance ? (
+          <QuickAction href="/financeiro" icon={Wallet} label="Financeiro" />
+        ) : (
+          <QuickAction href="/vendas" icon={Wallet} label="Nova venda" />
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -354,8 +364,8 @@ export default async function DashboardHome() {
           icon={Wallet}
           label="Pagamentos pendentes"
           value={pendingCount}
-          detail={pendingCount > 0 ? currency(pendingTotal) : undefined}
-          href="/financeiro"
+          detail={pendingCount > 0 && canFinance ? currency(pendingTotal) : undefined}
+          href={canFinance ? "/financeiro" : "/pacientes"}
         />
       </div>
 
@@ -364,7 +374,7 @@ export default async function DashboardHome() {
           <div className="overflow-hidden rounded-[20px] bg-surface shadow-[0_8px_18px_rgba(0,0,0,0.06)]">
             <div className="flex items-center justify-between border-b border-line px-4 py-3.5">
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-ink-faint">Agenda do dia</p>
+                <p className="text-[12px] font-semibold uppercase tracking-[0.22em] text-ink-faint">Agenda do dia</p>
                 <h2 className="mt-1 text-[1.06rem] font-semibold text-ink">Consultas de hoje</h2>
               </div>
               <Link href="/agenda" className="flex items-center gap-1 text-sm text-blue hover:text-blue-strong hover:underline">
@@ -425,7 +435,7 @@ export default async function DashboardHome() {
                   <li key={i} className="flex items-center justify-between gap-2 px-5 py-2.5 text-sm">
                     <div className="min-w-0">
                       <span className="block truncate text-ink">{b.name}</span>
-                      <span className="block text-[11px] text-ink-faint">
+                      <span className="block text-[12px] text-ink-faint">
                         {b.daysAway === 0 ? "Hoje" : b.daysAway === 1 ? "Amanhã" : `em ${b.daysAway} dias`}
                       </span>
                     </div>
@@ -452,15 +462,16 @@ export default async function DashboardHome() {
           </div>
         </div>
 
+        {canFinance && (
         <div className="min-w-0 space-y-4 xl:col-span-1">
           <div className="h-full overflow-hidden rounded-[22px] bg-surface shadow-[0_8px_18px_rgba(0,0,0,0.06)]">
             <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
               <div className="flex items-center gap-3 leading-none">
-                <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-ink-faint">Financeiro</p>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-faint">Financeiro</p>
                 <p className="font-display text-[2.05rem] font-semibold leading-none text-success tabular">{currency(receivedTotal)}</p>
               </div>
-              <Link href="/vendas" className="inline-flex items-center gap-1 self-center text-[11px] text-blue hover:text-blue-strong hover:underline">
-                Vendas <ArrowRight size={12} />
+              <Link href="/financeiro" className="inline-flex items-center gap-1 self-center text-[12px] text-blue hover:text-blue-strong hover:underline">
+                Ver tudo <ArrowRight size={12} />
               </Link>
             </div>
 
@@ -469,9 +480,9 @@ export default async function DashboardHome() {
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <ShoppingBag size={12} className="text-ink-faint" />
-                    <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-ink-faint">Vendas por mês</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-faint">Vendas por mês</p>
                   </div>
-                  <span className="text-[9px] font-medium text-ink-muted">Melhor: {bestMonth.label}</span>
+                  <span className="text-[11px] font-medium text-ink-muted">Melhor: {bestMonth.label}</span>
                 </div>
 
                 <div className="flex h-24 items-end gap-2">
@@ -485,7 +496,7 @@ export default async function DashboardHome() {
                             style={{ height: `${height}%` }}
                           />
                         </div>
-                        <span className="text-[9px] uppercase tracking-[0.12em] text-ink-faint">{item.label}</span>
+                        <span className="text-[11px] uppercase tracking-[0.12em] text-ink-faint">{item.label}</span>
                       </div>
                     );
                   })}
@@ -495,14 +506,14 @@ export default async function DashboardHome() {
               <div className="mb-3 rounded-2xl bg-surface-soft p-3">
                 <div className="mb-2 flex items-center gap-1.5">
                   <Stethoscope size={12} className="text-ink-faint" />
-                  <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-ink-faint">Procedimentos</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-faint">Procedimentos</p>
                 </div>
 
                 <ul className="space-y-2">
                   {topServices.map((service, index) => (
                     <li key={service._id} className="flex items-center justify-between gap-2 text-xs">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-blue-soft text-[9px] font-semibold text-blue">
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-blue-soft text-[11px] font-semibold text-blue">
                           {index + 1}
                         </span>
                         <span className="truncate text-ink">{service._id}</span>
@@ -515,7 +526,7 @@ export default async function DashboardHome() {
 
               <div className="mb-2 flex items-center gap-1.5">
                 <ShoppingBag size={12} className="text-ink-faint" />
-                <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-ink-faint">Últimas vendas</p>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-faint">Últimas vendas</p>
               </div>
 
               {recentSales.length === 0 ? (
@@ -528,12 +539,12 @@ export default async function DashboardHome() {
                     return (
                       <li key={`${s.kind}:${s._id}`} className="flex items-center gap-2 rounded-xl bg-surface-soft/70 px-2.5 py-2 text-sm">
                         <div className={`min-w-0 flex-1 ${cancelled ? "opacity-60" : ""}`}>
-                          <p className={`truncate text-[13px] text-ink ${cancelled ? "line-through" : ""}`}>
+                          <p className={`truncate text-[14px] text-ink ${cancelled ? "line-through" : ""}`}>
                             {s.patientName ?? "Venda avulsa"}
                           </p>
-                          <p className="truncate text-[11px] text-ink-faint">{s.description}</p>
+                          <p className="truncate text-[12px] text-ink-faint">{s.description}</p>
                         </div>
-                        <p className={`shrink-0 tabular text-[13px] font-medium ${tone}`}>{currency(s.total)}</p>
+                        <p className={`shrink-0 tabular text-[14px] font-medium ${tone}`}>{currency(s.total)}</p>
                       </li>
                     );
                   })}
@@ -543,6 +554,7 @@ export default async function DashboardHome() {
           </div>
 
         </div>
+        )}
       </div>
     </div>
   );

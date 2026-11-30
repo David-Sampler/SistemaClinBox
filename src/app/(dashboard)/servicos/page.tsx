@@ -665,7 +665,7 @@ function CatalogCard({
           <span className="font-display text-base font-semibold text-ink tabular">{currency(price)}</span>
         )}
         {stockTone && (
-          <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded ${stockTone}`}>{stock} un.</span>
+          <span className={`text-[12px] font-medium px-1.5 py-0.5 rounded ${stockTone}`}>{stock} un.</span>
         )}
       </div>
     </div>

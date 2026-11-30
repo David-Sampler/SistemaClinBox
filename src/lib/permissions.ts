@@ -17,8 +17,11 @@ export async function hasPermission(role: string | undefined, key: PermissionKey
 
   await connectDB();
   const doc = await RolePermission.findOne({ role }).lean();
-  if (!doc) return DEFAULT_PERMISSIONS[role as ConfigurableRole][key];
-  return doc.permissions[key];
+  const fallback = DEFAULT_PERMISSIONS[role as ConfigurableRole][key];
+  if (!doc) return fallback;
+  // Configuração salva antes de uma permissão nova existir não tem o
+  // campo — vale o padrão dela (senão "finance" sumia pra todo mundo).
+  return doc.permissions[key] ?? fallback;
 }
 
 // Mesmo padrão de requireRole: devolve uma resposta 403 pronta pra rota

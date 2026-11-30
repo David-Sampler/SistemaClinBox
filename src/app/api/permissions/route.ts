@@ -16,6 +16,7 @@ const permissionsSchema = z.object({
     clinicDocuments: z.boolean(),
     catalog: z.boolean(),
     deletePatients: z.boolean(),
+    finance: z.boolean(),
   }),
 });
 
@@ -33,9 +34,11 @@ export async function GET() {
     ConfigurableRole,
     (typeof DEFAULT_PERMISSIONS)[ConfigurableRole]
   >;
+  // Mescla com o padrão: configuração salva antes de uma permissão nova
+  // existir (ex.: "finance") não tem o campo — vale o padrão dela.
   const result = {
-    dentist: byRole.dentist ?? DEFAULT_PERMISSIONS.dentist,
-    staff: byRole.staff ?? DEFAULT_PERMISSIONS.staff,
+    dentist: { ...DEFAULT_PERMISSIONS.dentist, ...byRole.dentist },
+    staff: { ...DEFAULT_PERMISSIONS.staff, ...byRole.staff },
   };
 
   return NextResponse.json({ permissions: result });

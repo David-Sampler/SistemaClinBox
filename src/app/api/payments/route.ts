@@ -5,10 +5,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { Payment } from "@/models/Payment";
 import { requireSession } from "@/lib/api-auth";
+import { requirePermission } from "@/lib/permissions";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireSession();
+  const { session, error } = await requireSession();
   if (error) return error;
+  // Lista com valores da clínica inteira — só quem tem acesso ao Financeiro.
+  const denied = await requirePermission(session!.user.role, "finance");
+  if (denied) return denied;
 
   await connectDB();
   const status = req.nextUrl.searchParams.get("status");

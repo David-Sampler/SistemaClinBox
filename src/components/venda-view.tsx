@@ -1,23 +1,24 @@
-// Tela de VENDAS: escolhe itens do catálogo (serviços e produtos),
-// monta um carrinho, escolhe forma de pagamento e finaliza — tudo numa
-// tela só, sem precisar entrar na ficha de um paciente primeiro.
-// Layout em três áreas bem separadas: catálogo (com busca e filtros),
-// carrinho fixo ao lado, e o histórico de vendas embaixo, numa tabela
-// própria — em vez de tudo espremido numa coluna só.
+// Tela de VENDAS no formato COMANDA: em vez de um catálogo de cartões,
+// a pessoa digita o serviço/produto e ele entra direto na lista de itens
+// (↑↓ + Enter, ou os "mais usados"). Três passos — paciente, itens,
+// pagamento — com o resumo e o botão de finalizar fixos ao lado. Embaixo
+// fica o painel/histórico de vendas do período.
 "use client";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Ban, ExternalLink, Minus, Plus, Search, ShoppingCart, ShoppingBag, Trash2, Stethoscope, Package, Wallet } from "lucide-react";
+import { AlertTriangle, Ban, Banknote, CalendarClock, CreditCard, ExternalLink, FileText, QrCode, ShieldCheck, Split, UserRound, X, Minus, Plus, Search, ShoppingBag, Trash2, Stethoscope, Package, Wallet } from "lucide-react";
 import { PatientAvatar } from "@/components/patient-avatar";
-import { colorFor } from "@/lib/palette";
 import { Modal } from "@/components/modal";
 // Tipo só — não importa nada em tempo de execução (o arquivo de origem usa
 // Mongoose, que não pode ir pro bundle do cliente), então é seguro puxar
 // daqui em vez de duplicar a forma dos dados.
 import type { RevenueEntry } from "@/lib/revenue";
+import { boletoWhatsAppMessage, isBoletoOverdue, todayISO } from "@/lib/boleto";
+import { BoletoActions } from "@/components/boleto-actions";
+import { WhatsAppLink } from "@/components/whatsapp-link";
 
 type CatalogItem = {
   key: string; // "service:ID" ou "product:ID" — identifica de forma única no catálogo
@@ -43,31 +44,7 @@ type CartLine = {
   needsPrice?: boolean; // true = veio do catálogo sem preço, precisa ser preenchido antes de finalizar
 };
 
-type Period = "hoje" | "semana" | "mes";
 
-const PERIOD_LABELS: Record<Period, string> = { hoje: "Hoje", semana: "Esta semana", mes: "Este mês" };
-
-// Calcula o início do período selecionado — usado tanto pro filtro do
-// histórico quanto pros indicadores do painel (total pago, pendente...).
-function periodStart(period: Period): Date {
-  const now = new Date();
-  if (period === "hoje") {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    return start;
-  }
-  if (period === "semana") {
-    const start = new Date(now);
-    const day = start.getDay(); // 0 = domingo
-    const diffToMonday = day === 0 ? 6 : day - 1;
-    start.setDate(start.getDate() - diffToMonday);
-    start.setHours(0, 0, 0, 0);
-    return start;
-  }
-  return new Date(now.getFullYear(), now.getMonth(), 1);
-}
-
-const NO_CATEGORY = "Outros";
 const currency = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 const methodLabels: Record<string, string> = {
@@ -78,6 +55,37 @@ const methodLabels: Record<string, string> = {
   boleto: "Boleto",
   convenio: "Convênio",
 };
+
+// Formas que aparecem como botão no carrinho. "Convênio" saiu da tela de
+// Vendas (continua em methodLabels só pra exibir vendas antigas).
+const CHECKOUT_METHODS = ["dinheiro", "cartao_credito", "cartao_debito", "pix", "boleto"] as const;
+// Boleto não entra em pagamento dividido (é emitido pelo valor total).
+const SPLIT_METHODS = ["dinheiro", "cartao_credito", "cartao_debito", "pix"] as const;
+
+type SplitRow = { method: (typeof SPLIT_METHODS)[number]; amount: string };
+
+// Aceita "1.250,50" (padrão BR) e também "100.50" (ponto como decimal,
+// quando não tem vírgula nenhuma).
+const parseMoney = (v: string) =>
+  Number(v.includes(",") ? v.replace(/\./g, "").replace(",", ".") : v) || 0;
+const sameMoney = (a: number, b: number) => Math.abs(a - b) < 0.009;
+
+// Rótulos curtos pros botões de forma de pagamento.
+const methodShortLabels: Record<string, string> = {
+  cartao_credito: "Crédito",
+  cartao_debito: "Débito",
+};
+const methodIcons: Record<string, typeof Wallet> = {
+  dinheiro: Banknote,
+  cartao_credito: CreditCard,
+  cartao_debito: CreditCard,
+  pix: QrCode,
+  boleto: FileText,
+  convenio: ShieldCheck,
+};
+
+// Busca sem acento e sem maiúscula ("joao" acha "João").
+const normalize = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 const flowLabels: Record<"entrada" | "saida", string> = {
   entrada: "Entrada",
@@ -101,24 +109,51 @@ const saleStatusLabels: Record<RevenueEntry["status"], string> = {
 const kindLabels: Record<RevenueEntry["kind"], string> = { sale: "Venda", payment: "Cobrança" };
 const kindIcons = { sale: ShoppingBag, payment: Wallet };
 
-export function VendaView({ patients }: { patients: { id: string; name: string }[] }) {
+type PatientOption = { id: string; name: string; hasCpf: boolean; phone?: string };
+
+export function VendaView({ patients }: { patients: PatientOption[] }) {
   // Cancelar venda mexe em estoque e nos totais do financeiro — só admin,
   // mesmo que a pessoa logada tenha permissão pra registrar vendas (ver o
   // mesmo tipo de trava em src/app/api/sales/[id]/route.ts).
   const isAdmin = useSession().data?.user?.role === "admin";
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"" | "service" | "product">("");
-  const [category, setCategory] = useState("");
+  // Lista de resultados da busca da comanda: aberta/fechada e o item
+  // destacado pelas setas do teclado.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+  const [showDiscount, setShowDiscount] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [sales, setSales] = useState<RevenueEntry[]>([]);
-  const [period, setPeriod] = useState<Period>("mes");
   const [loading, setLoading] = useState(true);
-  const [salesLoading, setSalesLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Linha clicada na tabela de histórico — abre o modal de detalhe.
+  // Venda aberta pelo link "Ver venda" do Financeiro (?sale=ID) — o
+  // modal de detalhe (cancelar, excluir, alterar vencimento do boleto).
   const [detailEntry, setDetailEntry] = useState<RevenueEntry | null>(null);
+  // Forma de pagamento escolhida — controlada porque "boleto" muda o
+  // formulário (pede vencimento e a venda nasce sempre "pendente").
+  const [method, setMethod] = useState("dinheiro");
+  // null = uma forma só (o normal). Com linhas = pagamento dividido.
+  const [splits, setSplits] = useState<SplitRow[] | null>(null);
+  // Boleto que acabou de ser emitido — mostrado num aviso no carrinho
+  // com o link e a linha digitável, pra já mandar pro paciente.
+  const [lastBoleto, setLastBoleto] = useState<{
+    url: string;
+    barcode?: string;
+    amount: number;
+    dueDate: string;
+    patientName: string;
+    phone?: string;
+  } | null>(null);
+  // Campos do carrinho — controlados (e não lidos do <form>) porque o
+  // total, o troco e os avisos de boleto mudam na hora conforme digita.
+  const [patientId, setPatientId] = useState("");
+  const [flow, setFlow] = useState<"entrada" | "saida">("entrada");
+  const [discountMode, setDiscountMode] = useState<"valor" | "percent">("valor");
+  const [discountInput, setDiscountInput] = useState("");
+  const [cashReceived, setCashReceived] = useState("");
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
     loadCatalog();
@@ -126,8 +161,7 @@ export function VendaView({ patients }: { patients: { id: string; name: string }
 
   useEffect(() => {
     loadSales();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [period]);
+  }, []);
 
   // Chegou aqui com "?sale=ID" (link "Ver em Vendas" do Financeiro, pra
   // uma venda avulsa) — abre o modal de detalhe direto nessa venda, sem
@@ -174,16 +208,15 @@ export function VendaView({ patients }: { patients: { id: string; name: string }
     setLoading(false);
   }
 
-  // "sales" aqui é a receita combinada — venda de balcão (Sale) + cobrança
-  // lançada na ficha do paciente (Payment) — não só o carrinho desta
-  // tela. Ver src/lib/revenue.ts pro porquê disso existir.
+  // Vendas do mês — só pra calcular os "mais usados" da comanda (o
+  // histórico em si fica no Financeiro). Quem não tem acesso ao
+  // Financeiro recebe 403 aqui: aí os "mais usados" caem no padrão.
   async function loadSales() {
-    setSalesLoading(true);
-    const from = periodStart(period).toISOString();
+    const now = new Date();
+    const from = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
     const res = await fetch(`/api/sales/combined?from=${from}&limit=300`);
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     setSales(data.entries ?? []);
-    setSalesLoading(false);
   }
 
   // Cancela (estorna) uma venda já registrada — fica no histórico, mas
@@ -208,6 +241,55 @@ export function VendaView({ patients }: { patients: { id: string; name: string }
     setDetailEntry(null);
     loadSales();
     loadCatalog(); // reflete o estoque devolvido
+  }
+
+  // Muda o vencimento do boleto (mesma cobrança no Asaas). Devolve a
+  // mensagem de erro, ou null se deu certo — o modal mostra o erro ali
+  // mesmo, perto do campo de data.
+  async function handleChangeDueDate(id: string, dueDate: string): Promise<string | null> {
+    const res = await fetch(`/api/sales/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dueDate }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return typeof data.error === "string" ? data.error : "Não foi possível alterar o vencimento.";
+    // Atualiza o modal aberto na hora, sem esperar recarregar a lista.
+    setDetailEntry((prev) =>
+      prev && prev.boleto
+        ? {
+            ...prev,
+            boleto: {
+              ...prev.boleto,
+              dueDate: data.sale.boleto.dueDate,
+              barcode: data.sale.boleto.barcode ?? prev.boleto.barcode,
+            },
+          }
+        : prev
+    );
+    loadSales();
+    return null;
+  }
+
+  // Exclui de vez — pra venda lançada por ENGANO. Diferente de cancelar,
+  // não fica nada no histórico. Estoque e boleto são tratados na rota.
+  async function handleDeleteSale(id: string) {
+    if (
+      !confirm(
+        "EXCLUIR esta venda de vez? Ela some do histórico e dos relatórios (use \"Cancelar\" se a venda aconteceu e foi estornada). Essa ação não pode ser desfeita."
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/sales/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(typeof data.error === "string" ? data.error : "Não foi possível excluir a venda.");
+      return;
+    }
+    setDetailEntry(null);
+    loadSales();
+    loadCatalog();
   }
 
   function addToCart(item: CatalogItem) {
@@ -255,29 +337,93 @@ export function VendaView({ patients }: { patients: { id: string; name: string }
     setCart((prev) => prev.filter((l) => l.key !== key));
   }
 
-  const total = cart.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
+  const subtotal = cart.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
+  // Desconto sempre vira R$ (é o que vai pra API), mesmo digitado em %.
+  const discountRaw = Number(discountInput.replace(",", ".")) || 0;
+  const discount = Math.min(
+    subtotal,
+    Math.max(0, Math.round((discountMode === "percent" ? (subtotal * discountRaw) / 100 : discountRaw) * 100) / 100)
+  );
+  const total = Math.max(0, subtotal - discount);
+  const received = parseMoney(cashReceived);
+
+  // Pagamento dividido: quanto já foi distribuído e quanto falta.
+  const splitSum = splits ? splits.reduce((sum, r) => sum + parseMoney(r.amount), 0) : 0;
+  const splitRemaining = Math.round((total - splitSum) * 100) / 100;
+  const splitOk = !splits || (sameMoney(splitSum, total) && splits.every((r) => parseMoney(r.amount) > 0));
+  // Parte em dinheiro — é sobre ela que se calcula o troco.
+  const cashPart = splits
+    ? splits.filter((r) => r.method === "dinheiro").reduce((sum, r) => sum + parseMoney(r.amount), 0)
+    : method === "dinheiro"
+      ? total
+      : 0;
+
+  function startSplit() {
+    const first = (SPLIT_METHODS as readonly string[]).includes(method) ? (method as SplitRow["method"]) : "dinheiro";
+    const second = first === "pix" ? "dinheiro" : "pix";
+    setSplits([
+      { method: first, amount: "" },
+      { method: second, amount: "" },
+    ]);
+  }
+
+  function updateSplit(idx: number, patch: Partial<SplitRow>) {
+    setSplits((prev) => prev && prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  }
+
+  // Boleto só é emitido em ENTRADA, e precisa de paciente com CPF —
+  // avisa já no carrinho, em vez de deixar a pessoa descobrir no erro.
+  const selectedPatient = patients.find((p) => p.id === patientId);
+  const isBoletoEmission = !splits && method === "boleto" && flow === "entrada";
+  const boletoProblem = !selectedPatient
+    ? "Pra boleto, escolha um paciente cadastrado."
+    : !selectedPatient.hasCpf
+      ? `${selectedPatient.name} não tem CPF cadastrado — cadastre na ficha antes de emitir o boleto.`
+      : null;
   const hasZeroPrice = cart.some((l) => l.unitPrice <= 0);
 
-  // Categorias disponíveis dependem do tipo selecionado — evita mostrar
-  // um filtro de categoria que não existe pra nenhum item visível.
-  const categories = useMemo(() => {
-    const byType = typeFilter ? catalog.filter((c) => c.type === typeFilter) : catalog;
-    return Array.from(new Set(byType.map((c) => c.category || NO_CATEGORY))).sort();
-  }, [catalog, typeFilter]);
 
-  const filteredCatalog = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return catalog.filter((c) => {
-      const matchesSearch = c.name.toLowerCase().includes(q);
-      const matchesType = !typeFilter || c.type === typeFilter;
-      const matchesCategory = !category || (c.category || NO_CATEGORY) === category;
-      return matchesSearch && matchesType && matchesCategory;
-    });
-  }, [catalog, search, typeFilter, category]);
+  // Busca da comanda: sem acento/maiúscula, por nome ou categoria. Quem
+  // COMEÇA com o texto digitado vem primeiro ("res" → "Restauração"
+  // antes de "Cirurgia de ...res..."). Mostra até 8.
+  const searchResults = useMemo(() => {
+    const q = normalize(search.trim());
+    if (!q) return [];
+    return catalog
+      .filter((c) => normalize(`${c.name} ${c.category ?? ""}`).includes(q))
+      .sort((a, b) => Number(normalize(b.name).startsWith(q)) - Number(normalize(a.name).startsWith(q)))
+      .slice(0, 8);
+  }, [catalog, search]);
+
+  // "Mais usados": os itens que mais aparecem nas vendas do período
+  // carregado (casados com o catálogo pelo nome). Sem histórico ainda,
+  // usa os primeiros serviços com preço fixo.
+  const topItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of sales) {
+      if (s.kind !== "sale" || s.status === "cancelada") continue;
+      for (const i of s.items ?? []) counts.set(i.name, (counts.get(i.name) ?? 0) + i.quantity);
+    }
+    const ranked = catalog
+      .filter((c) => counts.has(c.name))
+      .sort((a, b) => (counts.get(b.name) ?? 0) - (counts.get(a.name) ?? 0));
+    const list = ranked.length > 0 ? ranked : catalog.filter((c) => c.type === "service" && c.price);
+    return list.slice(0, 4);
+  }, [catalog, sales]);
+
+  const isOutOfStock = (item: CatalogItem) => item.type === "product" && (item.stock ?? 0) <= 0;
+
+  function pickItem(item: CatalogItem) {
+    addToCart(item);
+    setSearch("");
+    setHighlight(0);
+  }
 
   async function handleCheckout(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+    setLastBoleto(null);
+    setSuccessMsg(null);
 
     if (cart.length === 0) {
       setError("Adicione ao menos um item ao carrinho.");
@@ -296,12 +442,32 @@ export function VendaView({ patients }: { patients: { id: string; name: string }
       return;
     }
 
+    if (splits && !splitOk) {
+      setError(
+        splitRemaining > 0
+          ? `Falta distribuir ${currency(splitRemaining)} entre as formas de pagamento.`
+          : `As formas de pagamento passam do total em ${currency(-splitRemaining)}.`
+      );
+      return;
+    }
+    if (isBoletoEmission && boletoProblem) {
+      setError(boletoProblem);
+      return;
+    }
+    if (discount >= subtotal) {
+      setError("O desconto não pode ser igual ou maior que o valor da venda.");
+      return;
+    }
+
     const form = new FormData(e.currentTarget);
     const payload = {
-      patient: form.get("patient") || undefined,
-      flow: form.get("flow") || "entrada",
-      method: form.get("method"),
-      status: form.get("status"),
+      patient: patientId || undefined,
+      flow,
+      method: splits ? splits[0].method : method,
+      payments: splits?.map((r) => ({ method: r.method, amount: parseMoney(r.amount) })),
+      discount: discount > 0 ? discount : undefined,
+      status: form.get("status") || undefined,
+      dueDate: form.get("dueDate") || undefined,
       items: cart.map((l) => ({
         type: l.type,
         ref: l.ref,
@@ -325,154 +491,181 @@ export function VendaView({ patients }: { patients: { id: string; name: string }
       return;
     }
 
+    const data = await res.json().catch(() => ({}));
+    if (data.sale?.boleto?.url) {
+      setLastBoleto({
+        url: data.sale.boleto.url,
+        barcode: data.sale.boleto.barcode,
+        amount: data.sale.total,
+        dueDate: data.sale.boleto.dueDate,
+        patientName: selectedPatient?.name ?? "",
+        phone: selectedPatient?.phone,
+      });
+    }
+
+    setSuccessMsg(data.sale?.boleto?.url ? null : `Venda de ${currency(total)} registrada.`);
     setCart([]);
+    setMethod("dinheiro");
+    setSplits(null);
+    setPatientId("");
+    setFlow("entrada");
+    setDiscountInput("");
+    setShowDiscount(false);
+    setCashReceived("");
     (e.target as HTMLFormElement).reset();
     loadCatalog(); // recarrega pra refletir o novo estoque
     loadSales();
   }
 
+  const stepLabel = "text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-faint";
+
   return (
     <div className="space-y-6">
-      {/* Barra de busca e filtros do catálogo */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar serviço ou produto..."
-            className="w-full rounded-lg bg-surface pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue/40"
-          />
-        </div>
+      {/* COMANDA — sem catálogo na tela: digita o serviço/produto e ele
+          entra direto na lista de itens (modelo "B" escolhido). Três
+          passos: paciente → itens → pagamento, com o resumo fixo ao lado. */}
+      <form onSubmit={handleCheckout} className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
+        <section className="bg-surface rounded-xl shadow-sm shadow-ink/[0.02] p-5 sm:p-6 space-y-7 min-w-0">
+          {/* 1 · PACIENTE */}
+          <div className="space-y-2">
+            <p className={stepLabel}>1 · Paciente</p>
+            <PatientPicker patients={patients} value={patientId} onChange={setPatientId} warnNoCpf={isBoletoEmission} />
+          </div>
 
-        <div className="flex items-center gap-1 bg-surface rounded-lg p-1">
-          {(["", "service", "product"] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => {
-                setTypeFilter(t);
-                setCategory("");
-              }}
-              className={`px-3 h-8 text-xs font-medium rounded-md transition-colors ${
-                typeFilter === t ? "bg-blue text-white" : "text-ink-muted hover:bg-surface-soft"
-              }`}
-            >
-              {t === "" ? "Todos" : t === "service" ? "Serviços" : "Produtos"}
-            </button>
-          ))}
-        </div>
+          {/* 2 · ITENS */}
+          <div className="space-y-3">
+            <p className={stepLabel}>2 · Itens</p>
+            <div className="relative">
+              <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" />
+              <input
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setHighlight(0);
+                  setSearchOpen(true);
+                }}
+                onFocus={() => setSearchOpen(true)}
+                onBlur={() => setSearchOpen(false)}
+                onKeyDown={(e) => {
+                  // Teclado de caixa: ↑↓ escolhe, Enter adiciona, Esc limpa.
+                  // Enter NUNCA finaliza a venda daqui (o campo está dentro do form).
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setHighlight((h) => Math.min(h + 1, searchResults.length - 1));
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setHighlight((h) => Math.max(h - 1, 0));
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    const item = searchResults[highlight];
+                    if (item && !isOutOfStock(item)) pickItem(item);
+                  } else if (e.key === "Escape") {
+                    setSearch("");
+                  }
+                }}
+                placeholder={loading ? "Carregando serviços..." : "Digite o serviço ou produto pra adicionar…"}
+                aria-label="Adicionar serviço ou produto"
+                className="input !h-12 !pl-10 !pr-24 text-[15px]"
+              />
+              <span className="hidden sm:block absolute right-3 top-1/2 -translate-y-1/2 text-[12px] text-ink-faint border border-line rounded px-1.5 py-0.5">
+                ↑↓ Enter
+              </span>
+              {searchOpen && search.trim() && (
+                <ul className="absolute z-20 mt-1.5 w-full max-h-80 overflow-y-auto rounded-xl border border-line bg-surface shadow-lg p-1.5">
+                  {searchResults.length === 0 ? (
+                    <li className="px-3 py-2.5 text-sm text-ink-muted">
+                      Nada encontrado. Cadastre em <span className="font-medium text-ink">Serviços</span>.
+                    </li>
+                  ) : (
+                    searchResults.map((item, idx) => {
+                      const out = isOutOfStock(item);
+                      const Icon = item.type === "service" ? Stethoscope : Package;
+                      return (
+                        <li key={item.key}>
+                          <button
+                            type="button"
+                            disabled={out}
+                            // onMouseDown roda antes do blur do campo fechar a lista.
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              if (!out) pickItem(item);
+                            }}
+                            onMouseEnter={() => setHighlight(idx)}
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left text-sm disabled:opacity-40 ${
+                              idx === highlight ? "bg-blue-soft" : ""
+                            }`}
+                          >
+                            <Icon size={15} className="text-ink-faint shrink-0" />
+                            <span className="flex-1 min-w-0">
+                              <span className="text-ink">{item.name}</span>
+                              <span className="text-ink-faint text-xs">
+                                {item.category ? ` · ${item.category}` : ""}
+                                {item.type === "product" ? ` · ${out ? "sem estoque" : `${item.stock} em estoque`}` : ""}
+                              </span>
+                            </span>
+                            {item.price ? (
+                              <span className="tabular text-ink">{currency(item.price)}</span>
+                            ) : (
+                              <span className="text-xs text-warning">valor na hora</span>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+              )}
+            </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            onClick={() => setCategory("")}
-            className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
-              category === ""
-                ? "bg-ink text-porcelain border-ink"
-                : "bg-surface text-ink-muted border-line hover:shadow-[0_0_0_1px_var(--blue)]/40"
-            }`}
-          >
-            Todas categorias
-          </button>
-          {categories.map((c) => (
-            <button
-              key={c}
-              onClick={() => setCategory(c)}
-              className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
-                category === c
-                  ? "bg-ink text-porcelain border-ink"
-                  : "bg-surface text-ink-muted border-line hover:shadow-[0_0_0_1px_var(--blue)]/40"
-              }`}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
-        {/* Catálogo — grade de cartões clicáveis */}
-        <div className="lg:col-span-3">
-          <div className="bg-surface rounded-xl shadow-sm shadow-ink/[0.02] p-4 max-h-[560px] overflow-y-auto">
-            {loading ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="skeleton h-24 rounded-xl" />
+            {topItems.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-ink-faint mr-1">Mais usados</span>
+                {topItems.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => addToCart(item)}
+                    disabled={isOutOfStock(item)}
+                    className="h-8 px-3 rounded-full border border-line text-xs text-ink hover:bg-surface-soft disabled:opacity-40"
+                  >
+                    + {item.name}
+                  </button>
                 ))}
               </div>
-            ) : filteredCatalog.length === 0 ? (
-              <p className="py-12 text-center text-sm text-ink-muted">
-                Nada encontrado. Cadastre serviços e produtos em{" "}
-                <span className="font-medium text-ink">Serviços</span>.
+            )}
+
+            {cart.length === 0 ? (
+              <p className="text-sm text-ink-faint border border-dashed border-line rounded-lg px-4 py-6 text-center">
+                Nenhum item ainda — digite acima ou use os mais usados.
               </p>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {filteredCatalog.map((item) => {
-                  const outOfStock = item.type === "product" && (item.stock ?? 0) <= 0;
-                  const { bg, text } = colorFor(item.category || item.name);
-                  const Icon = item.type === "service" ? Stethoscope : Package;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      disabled={outOfStock}
-                      onClick={() => addToCart(item)}
-                      className="card-hover group text-left bg-surface rounded-xl p-3 flex flex-col gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${bg} ${text}`}>
-                        <Icon size={15} />
-                      </div>
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-ink leading-snug line-clamp-2">{item.name}</p>
-                        {item.type === "product" && (
-                          <p className={`text-[11px] mt-0.5 ${outOfStock ? "text-danger" : "text-ink-faint"}`}>
-                            {outOfStock ? "Sem estoque" : `${item.stock} em estoque`}
-                          </p>
-                        )}
-                      </div>
-                      {!item.price ? (
-                        // Cobre tanto "sem preço cadastrado" (undefined) quanto
-                        // "cadastrado como R$ 0,00" — os dois precisam do valor
-                        // digitado na hora da venda, nenhum dos dois é "grátis".
-                        <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-warning-soft text-warning w-fit">
-                          Definir na venda
-                        </span>
-                      ) : (
-                        <span className="text-sm font-semibold text-ink tabular">{currency(item.price)}</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Carrinho e finalização */}
-        <form
-          onSubmit={handleCheckout}
-          className="lg:col-span-2 bg-surface rounded-xl shadow-sm shadow-ink/[0.02] p-5 space-y-4 lg:sticky lg:top-4"
-        >
-          <div className="flex items-center gap-2">
-            <ShoppingCart size={18} className="text-blue" />
-            <h2 className="font-semibold text-ink">Carrinho</h2>
-            {cart.length > 0 && (
-              <span className="text-xs font-medium px-1.5 py-0.5 rounded-full bg-blue-soft text-blue-strong">
-                {cart.reduce((n, l) => n + l.quantity, 0)}
-              </span>
-            )}
-          </div>
-
-          {cart.length === 0 ? (
-            <p className="text-sm text-ink-muted py-4">Clique num item do catálogo pra adicionar aqui.</p>
-          ) : (
-            <ul className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-              {cart.map((l) => (
-                <li key={l.key} className="flex items-center justify-between gap-2 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-ink font-medium truncate">{l.name}</p>
+              <ul className="divide-y divide-line-soft border-y border-line-soft">
+                {cart.map((l) => (
+                  <li key={l.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 text-sm">
+                    <span className="flex-1 min-w-[160px] text-ink font-medium">{l.name}</span>
+                    <div className="flex items-center gap-1 rounded-lg border border-line px-1">
+                      <button
+                        type="button"
+                        onClick={() => changeQuantity(l.key, -1)}
+                        className="w-7 h-7 rounded-md flex items-center justify-center text-ink-muted hover:bg-surface-soft"
+                        aria-label={`Diminuir quantidade de ${l.name}`}
+                      >
+                        <Minus size={12} />
+                      </button>
+                      <span className="w-6 text-center tabular">{l.quantity}</span>
+                      <button
+                        type="button"
+                        onClick={() => changeQuantity(l.key, 1)}
+                        disabled={l.maxStock !== undefined && l.quantity >= l.maxStock}
+                        className="w-7 h-7 rounded-md flex items-center justify-center text-ink-muted hover:bg-surface-soft disabled:opacity-40"
+                        aria-label={`Aumentar quantidade de ${l.name}`}
+                      >
+                        <Plus size={12} />
+                      </button>
+                    </div>
                     {l.needsPrice || l.unitPrice <= 0 ? (
-                      <div className="flex items-center gap-1 mt-0.5">
-                        <span className="text-ink-faint text-xs">R$</span>
+                      <label className="flex items-center gap-1 text-xs text-ink-faint">
+                        R$
                         <input
                           type="number"
                           min={0}
@@ -480,318 +673,326 @@ export function VendaView({ patients }: { patients: { id: string; name: string }
                           value={l.unitPrice || ""}
                           onChange={(e) => updateUnitPrice(l.key, Number(e.target.value))}
                           placeholder="0,00"
-                          className={`w-20 rounded-md border px-1.5 py-0.5 text-xs tabular ${
+                          aria-label={`Valor de ${l.name}`}
+                          className={`w-24 h-8 rounded-md border px-2 text-sm text-ink tabular ${
                             l.unitPrice > 0 ? "border-line" : "border-warning bg-warning-soft"
                           }`}
                         />
-                        <span className="text-ink-faint text-xs">cada</span>
-                      </div>
+                      </label>
                     ) : (
-                      <p className="text-ink-faint text-xs tabular">{currency(l.unitPrice)} cada</p>
+                      <span className="w-24 text-ink-muted tabular">{currency(l.unitPrice)}</span>
                     )}
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => changeQuantity(l.key, -1)}
-                      className="w-6 h-6 rounded-md flex items-center justify-center text-ink-muted hover:bg-surface-soft"
-                    >
-                      <Minus size={12} />
-                    </button>
-                    <span className="w-6 text-center tabular">{l.quantity}</span>
-                    <button
-                      type="button"
-                      onClick={() => changeQuantity(l.key, 1)}
-                      disabled={l.maxStock !== undefined && l.quantity >= l.maxStock}
-                      className="w-6 h-6 rounded-md flex items-center justify-center text-ink-muted hover:bg-surface-soft disabled:opacity-40"
-                    >
-                      <Plus size={12} />
-                    </button>
+                    <span className="w-24 text-right font-medium text-ink tabular">
+                      {l.unitPrice > 0 ? currency(l.unitPrice * l.quantity) : "—"}
+                    </span>
                     <button
                       type="button"
                       onClick={() => removeLine(l.key)}
-                      className="ml-1 text-ink-faint hover:text-danger"
-                      aria-label="Remover item"
+                      className="w-8 h-8 flex items-center justify-center rounded-md text-ink-faint hover:bg-danger-soft hover:text-danger"
+                      aria-label={`Remover ${l.name}`}
                     >
                       <Trash2 size={14} />
                     </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* 3 · PAGAMENTO */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <p className={stepLabel}>3 · Pagamento</p>
+              {splits ? (
+                <button type="button" onClick={() => setSplits(null)} className="text-xs text-blue hover:underline">
+                  Usar uma forma só
+                </button>
+              ) : (
+                <button type="button" onClick={startSplit} className="inline-flex items-center gap-1 text-xs text-blue hover:underline">
+                  <Split size={12} /> Dividir em mais de uma
+                </button>
+              )}
+            </div>
+
+              {splits ? (
+                <div className="space-y-1.5">
+                  {splits.map((row, idx) => {
+                    const Icon = methodIcons[row.method] ?? Wallet;
+                    return (
+                      <div key={idx} className="flex items-center gap-1.5">
+                        <div className="relative flex-1">
+                          <Icon size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" />
+                          <select
+                            value={row.method}
+                            onChange={(e) => updateSplit(idx, { method: e.target.value as SplitRow["method"] })}
+                            className="input !pl-8"
+                          >
+                            {SPLIT_METHODS.map((m) => (
+                              <option key={m} value={m}>
+                                {methodLabels[m]}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <input
+                          inputMode="decimal"
+                          value={row.amount}
+                          onChange={(e) => updateSplit(idx, { amount: e.target.value.replace(/[^\d.,]/g, "") })}
+                          placeholder={splitRemaining > 0 ? splitRemaining.toFixed(2).replace(".", ",") : "0,00"}
+                          className="input w-24 tabular"
+                          aria-label={`Valor em ${methodLabels[row.method]}`}
+                        />
+                        {!row.amount && splitRemaining > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => updateSplit(idx, { amount: splitRemaining.toFixed(2).replace(".", ",") })}
+                            className="text-[12px] text-blue hover:underline w-14 shrink-0"
+                            title="Preencher com o que falta"
+                          >
+                            Restante
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSplits((prev) => (prev && prev.length > 2 ? prev.filter((_, i) => i !== idx) : prev))
+                            }
+                            disabled={splits.length <= 2}
+                            className="w-14 shrink-0 flex justify-center text-ink-faint hover:text-danger disabled:opacity-30"
+                            aria-label="Remover forma"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <div className="flex items-center justify-between text-[12px]">
+                    {splits.length < 4 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSplits((prev) => prev && [...prev, { method: "cartao_credito", amount: "" }])
+                        }
+                        className="text-blue hover:underline"
+                      >
+                        + Adicionar forma
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    {cart.length > 0 && (
+                      <span
+                        className={`font-medium ${
+                          sameMoney(splitSum, total) ? "text-success" : splitRemaining > 0 ? "text-warning" : "text-danger"
+                        }`}
+                      >
+                        {sameMoney(splitSum, total)
+                          ? "✓ Valores conferem"
+                          : splitRemaining > 0
+                            ? `Falta ${currency(splitRemaining)}`
+                            : `Passou ${currency(-splitRemaining)}`}
+                      </span>
+                    )}
                   </div>
-                </li>
-              ))}
-            </ul>
+                </div>
+              ) : (
+              <div className="flex flex-wrap gap-2">
+                {CHECKOUT_METHODS.map((value) => {
+                  const Icon = methodIcons[value] ?? Wallet;
+                  const active = method === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setMethod(value)}
+                      aria-pressed={active}
+                      className={`inline-flex items-center gap-2 h-11 px-4 rounded-full border text-sm font-medium transition-colors ${
+                        active ? "border-blue bg-blue-soft text-blue-strong" : "border-line text-ink-muted hover:bg-surface-soft"
+                      }`}
+                    >
+                      <Icon size={15} />
+                      {methodShortLabels[value] ?? methodLabels[value]}
+                    </button>
+                  );
+                })}
+              </div>
+              )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Entrada x saída — "saída" (despesa) é exceção, fica discreta. */}
+              <div className="flex items-center gap-1 bg-surface-soft rounded-lg p-1 text-xs font-medium">
+                {(["entrada", "saida"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setFlow(f)}
+                    aria-pressed={flow === f}
+                    className={`h-8 px-3 rounded-md transition-colors ${
+                      flow === f ? (f === "entrada" ? "bg-surface text-success shadow-sm" : "bg-surface text-warning shadow-sm") : "text-ink-muted"
+                    }`}
+                  >
+                    {flowLabels[f]}
+                  </button>
+                ))}
+              </div>
+
+              {!splits && method === "boleto" ? (
+                <label className="flex items-center gap-2 text-xs text-ink-muted">
+                  Vencimento
+                  <input type="date" name="dueDate" className="input !h-9 !w-auto" defaultValue={defaultDueDate()} min={todayISO()} />
+                </label>
+              ) : (
+                <div className="flex items-center gap-1 bg-surface-soft rounded-lg p-1 text-xs font-medium">
+                  {(["pago", "pendente"] as const).map((st) => (
+                    <label
+                      key={st}
+                      className="h-8 px-3 rounded-md flex items-center cursor-pointer text-ink-muted has-[:checked]:bg-surface has-[:checked]:text-ink has-[:checked]:shadow-sm"
+                    >
+                      <input type="radio" name="status" value={st} defaultChecked={st === "pago"} className="sr-only" />
+                      {st === "pago" ? "Já pago" : "Pagar depois"}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {cashPart > 0 && flow === "entrada" && (
+              <label className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                Dinheiro recebido{splits ? ` (dos ${currency(cashPart)})` : ""}
+                <input
+                  inputMode="decimal"
+                  value={cashReceived}
+                  onChange={(e) => setCashReceived(e.target.value.replace(/[^\d.,]/g, ""))}
+                  placeholder="0,00"
+                  className="input !h-9 !w-32 tabular"
+                />
+                <span className="text-ink-faint">pra calcular o troco</span>
+              </label>
+            )}
+          </div>
+        </section>
+
+        {/* RESUMO — fixo ao lado no computador */}
+        <aside className="bg-surface rounded-xl shadow-sm shadow-ink/[0.02] p-5 space-y-3 lg:sticky lg:top-4">
+          <h2 className="font-semibold text-ink">Resumo</h2>
+          <div className="space-y-1.5 text-sm">
+            <div className="flex justify-between text-ink-muted">
+              <span>Subtotal</span>
+              <span className="tabular">{currency(subtotal)}</span>
+            </div>
+            {showDiscount || discountInput ? (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-muted">Desconto</span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      inputMode="decimal"
+                      value={discountInput}
+                      onChange={(e) => setDiscountInput(e.target.value.replace(/[^\d.,]/g, ""))}
+                      placeholder="0"
+                      autoFocus={showDiscount && !discountInput}
+                      aria-label="Desconto"
+                      className="input !h-8 !w-20 tabular text-right"
+                    />
+                    <div className="flex items-center bg-surface-soft rounded-md p-0.5 text-xs font-medium">
+                      {(["valor", "percent"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setDiscountMode(m)}
+                          className={`w-8 h-7 rounded ${discountMode === m ? "bg-surface text-ink shadow-sm" : "text-ink-muted"}`}
+                        >
+                          {m === "valor" ? "R$" : "%"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                {discount > 0 && (
+                  <div className="flex justify-between text-success">
+                    <span />
+                    <span className="tabular">− {currency(discount)}</span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex justify-between text-ink-muted">
+                <span>Desconto</span>
+                <button type="button" onClick={() => setShowDiscount(true)} className="text-xs text-blue hover:underline">
+                  + adicionar
+                </button>
+              </div>
+            )}
+            <div className="flex justify-between text-ink-muted">
+              <span>Forma</span>
+              <span className="text-ink">
+                {splits ? splits.map((r) => methodShortLabels[r.method] ?? methodLabels[r.method]).join(" + ") : methodLabels[method]}
+              </span>
+            </div>
+          </div>
+
+          <div className="border-t border-line pt-3 flex items-baseline justify-between">
+            <span className="text-ink-muted">Total</span>
+            <span className="font-display text-2xl font-semibold text-ink tabular">{currency(total)}</span>
+          </div>
+          {cashPart > 0 && flow === "entrada" && received > 0 && cart.length > 0 && (
+            <div className={`flex justify-between text-sm font-medium ${received >= cashPart ? "text-blue-strong" : "text-danger"}`}>
+              <span>{received >= cashPart ? "Troco" : "Falta em dinheiro"}</span>
+              <span className="tabular">{currency(Math.abs(received - cashPart))}</span>
+            </div>
           )}
 
-          <div className="border-t border-line pt-3 flex items-center justify-between">
-            <span className="text-sm font-medium text-ink-muted">Total</span>
-            <span className="font-display text-xl font-semibold text-ink tabular">{currency(total)}</span>
-          </div>
-
-          <div className="border-t border-line pt-4 space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Paciente (opcional)</label>
-              <select name="patient" className="input" defaultValue="">
-                <option value="">Venda avulsa (sem paciente)</option>
-                {patients.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-ink-muted mb-1">Fluxo</label>
-                <select name="flow" className="input" defaultValue="entrada">
-                  {Object.entries(flowLabels).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-ink-muted mb-1">Status</label>
-                <select name="status" className="input" defaultValue="pago">
-                  <option value="pago">Pago</option>
-                  <option value="pendente">Pendente</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Forma de pagamento</label>
-              <select name="method" required className="input">
-                {Object.entries(methodLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          {isBoletoEmission && cart.length > 0 && (
+            <p className={`text-xs ${boletoProblem ? "text-warning" : "text-ink-faint"}`}>
+              {boletoProblem ??
+                "O boleto é emitido na hora (com Pix junto) e a venda fica Pendente até o paciente pagar — aí vira Pago sozinha."}
+            </p>
+          )}
+          {hasZeroPrice && cart.length > 0 && (
+            <p className="text-xs text-warning">
+              Defina o valor de: {cart.filter((l) => l.unitPrice <= 0).map((l) => l.name).join(", ")}.
+            </p>
+          )}
 
           {error && <p className="text-sm text-danger">{error}</p>}
+          {successMsg && <p className="text-sm font-medium text-success">{successMsg}</p>}
+
+          {lastBoleto && (
+            <div className="rounded-lg bg-success-soft p-3 space-y-2 text-sm">
+              <p className="font-medium text-success">Venda registrada e boleto emitido.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <BoletoActions url={lastBoleto.url} barcode={lastBoleto.barcode} />
+                <WhatsAppLink
+                  phone={lastBoleto.phone}
+                  label="Enviar no WhatsApp"
+                  className="!px-2.5 !py-1.5 !text-xs !rounded-md"
+                  message={boletoWhatsAppMessage(lastBoleto.patientName, [lastBoleto])}
+                />
+              </div>
+            </div>
+          )}
 
           <button
             type="submit"
-            disabled={submitting || cart.length === 0 || hasZeroPrice}
-            className="w-full btn-primary"
+            disabled={submitting || cart.length === 0 || hasZeroPrice || (isBoletoEmission && !!boletoProblem) || !splitOk}
+            className="w-full btn-primary !h-12"
           >
-            {submitting ? "Finalizando..." : hasZeroPrice ? "Defina o valor pra finalizar" : "Finalizar venda"}
+            {submitting ? "Finalizando..." : cart.length > 0 ? `Finalizar venda · ${currency(total)}` : "Finalizar venda"}
           </button>
-        </form>
-      </div>
-
-      {/* Painel de vendas — separado do catálogo/carrinho, com filtro de
-          período e indicadores de pago x pendente. */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <h2 className="font-semibold text-ink">Painel de vendas</h2>
-          <div className="flex items-center gap-1 bg-surface rounded-lg p-1">
-            {(["hoje", "semana", "mes"] as const).map((p) => (
-              <button
-                key={p}
-                onClick={() => setPeriod(p)}
-                className={`px-3 h-8 text-xs font-medium rounded-md transition-colors ${
-                  period === p ? "bg-blue text-white" : "text-ink-muted hover:bg-surface-soft"
-                }`}
-              >
-                {PERIOD_LABELS[p]}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <SalesStats sales={sales} loading={salesLoading} />
-
-        <div className="bg-surface rounded-xl shadow-sm shadow-ink/[0.02]">
-          <div className="px-5 py-4 border-b border-line">
-            <p className="text-sm font-semibold text-ink">Vendas — {PERIOD_LABELS[period].toLowerCase()}</p>
-            <p className="text-xs text-ink-faint mt-0.5">
-              Inclui vendas de balcão e cobranças lançadas na ficha dos pacientes. Clique numa linha pra ver o detalhe.
-            </p>
-          </div>
-          {salesLoading ? (
-            <div className="p-4 space-y-3">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="skeleton h-10" />
-              ))}
-            </div>
-          ) : sales.length === 0 ? (
-            <p className="px-5 py-8 text-center text-sm text-ink-muted">Nenhuma venda no período selecionado.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-ink-faint text-xs uppercase tracking-wide">
-                    <th className="px-5 py-2 font-medium">Cliente</th>
-                    <th className="px-5 py-2 font-medium">Itens</th>
-                    <th className="px-5 py-2 font-medium">Pagamento</th>
-                    <th className="px-5 py-2 font-medium">Data</th>
-                    <th className="px-5 py-2 font-medium">Status</th>
-                    <th className="px-5 py-2 font-medium text-right">Total</th>
-                    <th className="px-5 py-2 font-medium text-right"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sales.map((s) => {
-                    const cancelled = s.status === "cancelada";
-                    const KindIcon = kindIcons[s.kind];
-                    return (
-                    <tr
-                      key={`${s.kind}:${s._id}`}
-                      onClick={() => setDetailEntry(s)}
-                      className={`border-t border-line-soft hover:bg-surface-soft transition-colors cursor-pointer ${cancelled ? "opacity-60" : ""}`}
-                    >
-                      <td className="px-5 py-3">
-                        <div className="flex items-center gap-2.5">
-                          <PatientAvatar name={s.patientName ?? "Venda avulsa"} size={28} />
-                          <div className="min-w-0">
-                            <span className={`block text-ink whitespace-nowrap ${cancelled ? "line-through" : ""}`}>
-                              {s.patientName ?? "Venda avulsa"}
-                            </span>
-                            <span className="inline-flex items-center gap-1 text-[10px] text-ink-faint">
-                              <KindIcon size={10} />
-                              {kindLabels[s.kind]}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-5 py-3 text-ink-muted max-w-[240px] truncate">{s.description}</td>
-                      <td className="px-5 py-3 text-ink-muted whitespace-nowrap">
-                        {methodLabels[s.method] ?? s.method}
-                      </td>
-                      <td className="px-5 py-3 text-ink-faint whitespace-nowrap">
-                        {new Date(s.createdAt).toLocaleDateString("pt-BR")}
-                      </td>
-                      <td className="px-5 py-3">
-                        <div className="flex flex-wrap gap-1">
-                          <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${saleStatusStyles[s.status]}`}>
-                            {saleStatusLabels[s.status]}
-                          </span>
-                          {s.kind === "sale" && (
-                            <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${s.flow === "saida" ? "bg-warning-soft text-warning" : "bg-success-soft text-success"}`}>
-                              {s.flow === "saida" ? "Saída" : "Entrada"}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className={`px-5 py-3 text-right font-medium tabular whitespace-nowrap ${s.total < 0 ? "text-danger" : "text-ink"}`}>
-                        {currency(s.total)}
-                      </td>
-                      <td className="px-5 py-3 text-right">
-                        {/* Cancelar só existe pra venda (kind "sale") — cobrança de
-                            paciente se gerencia na própria ficha. */}
-                        {!cancelled && s.kind === "sale" && isAdmin && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleCancelSale(s._id);
-                            }}
-                            className="w-7 h-7 inline-flex items-center justify-center rounded-md text-ink-faint hover:bg-danger-soft hover:text-danger transition-colors"
-                            aria-label="Cancelar venda"
-                            title="Cancelar venda"
-                          >
-                            <Ban size={14} />
-                          </button>
-                        )}
-                        {s.kind === "payment" && s.patientId && (
-                          <Link
-                            href={`/pacientes/${s.patientId}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="w-7 h-7 inline-flex items-center justify-center rounded-md text-ink-faint hover:bg-surface-soft hover:text-blue transition-colors"
-                            aria-label="Ver ficha do paciente"
-                            title="Ver ficha do paciente"
-                          >
-                            <ExternalLink size={14} />
-                          </Link>
-                        )}
-                      </td>
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </div>
+        </aside>
+      </form>
 
       {detailEntry && (
         <RevenueDetailModal
           entry={detailEntry}
           onClose={() => setDetailEntry(null)}
           onCancelSale={detailEntry.kind === "sale" && isAdmin ? () => handleCancelSale(detailEntry._id) : undefined}
+          onDeleteSale={detailEntry.kind === "sale" && isAdmin ? () => handleDeleteSale(detailEntry._id) : undefined}
+          onChangeDueDate={(dueDate) => handleChangeDueDate(detailEntry._id, dueDate)}
+          patientPhone={patients.find((p) => p.id === detailEntry.patientId)?.phone}
         />
       )}
-    </div>
-  );
-}
-
-function SalesStats({ sales, loading }: { sales: RevenueEntry[]; loading: boolean }) {
-  if (loading) {
-    return (
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="skeleton h-20 rounded-xl" />
-        ))}
-      </div>
-    );
-  }
-
-  const paid = sales.filter((s) => s.status === "pago");
-  const pending = sales.filter((s) => s.status === "pendente");
-  // Cancelada sai dos totais e da contagem — senão "ticket médio" ficava
-  // artificialmente mais baixo (dividindo pelo total incluindo o que foi
-  // estornado e não soma nada).
-  const active = sales.filter((s) => s.status !== "cancelada");
-  const totalPaid = paid.reduce((sum, s) => sum + s.total, 0);
-  const totalPending = pending.reduce((sum, s) => sum + s.total, 0);
-  const ticket = active.length > 0 ? (totalPaid + totalPending) / active.length : 0;
-
-  // Rótulo neutro ("lançamento", não "venda") porque a lista mistura
-  // venda de balcão com cobrança de paciente desde que os dois passaram
-  // a aparecer juntos aqui — "3 vendas" ficava errado quando 2 delas
-  // eram, na real, cobranças.
-  return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      <StatCard
-        label="Recebido"
-        value={currency(totalPaid)}
-        detail={`${paid.length} lançamento${paid.length !== 1 ? "s" : ""}`}
-        tone="success"
-      />
-      <StatCard
-        label="A receber"
-        value={currency(totalPending)}
-        detail={`${pending.length} lançamento${pending.length !== 1 ? "s" : ""}`}
-        tone={pending.length > 0 ? "warning" : "default"}
-      />
-      <StatCard label="Nº de lançamentos" value={String(active.length)} detail="no período" />
-      <StatCard label="Ticket médio" value={currency(ticket)} detail="por lançamento" />
-    </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  detail,
-  tone = "default",
-}: {
-  label: string;
-  value: string;
-  detail: string;
-  tone?: "default" | "success" | "warning";
-}) {
-  const toneClass =
-    tone === "success" ? "text-success" : tone === "warning" ? "text-warning" : "text-ink";
-  return (
-    <div className="bg-surface rounded-xl shadow-sm shadow-ink/[0.02] p-4">
-      <p className="text-ink-faint text-xs uppercase tracking-wide">{label}</p>
-      <p className={`font-display text-xl font-semibold tabular mt-1 ${toneClass}`}>{value}</p>
-      <p className="text-xs text-ink-faint mt-0.5">{detail}</p>
     </div>
   );
 }
@@ -804,10 +1005,16 @@ function RevenueDetailModal({
   entry,
   onClose,
   onCancelSale,
+  onDeleteSale,
+  onChangeDueDate,
+  patientPhone,
 }: {
   entry: RevenueEntry;
   onClose: () => void;
   onCancelSale?: () => void;
+  onDeleteSale?: () => void;
+  onChangeDueDate: (dueDate: string) => Promise<string | null>;
+  patientPhone?: string;
 }) {
   const KindIcon = kindIcons[entry.kind];
   const cancelled = entry.status === "cancelada";
@@ -857,7 +1064,18 @@ function RevenueDetailModal({
         <div className="grid grid-cols-2 gap-3 text-sm">
           <div>
             <p className="text-xs text-ink-faint">Forma de pagamento</p>
-            <p className="text-ink font-medium">{methodLabels[entry.method] ?? entry.method}</p>
+            {entry.payments && entry.payments.length > 1 ? (
+              <ul className="text-ink font-medium space-y-0.5">
+                {entry.payments.map((p, i) => (
+                  <li key={i} className="flex justify-between gap-2">
+                    <span>{methodLabels[p.method] ?? p.method}</span>
+                    <span className="tabular">{currency(p.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-ink font-medium">{methodLabels[entry.method] ?? entry.method}</p>
+            )}
           </div>
           <div>
             <p className="text-xs text-ink-faint">Data</p>
@@ -872,6 +1090,21 @@ function RevenueDetailModal({
           </div>
         </div>
 
+        {entry.boleto && !cancelled && <BoletoPanel entry={entry} onChangeDueDate={onChangeDueDate} patientPhone={patientPhone} />}
+
+        {entry.discount ? (
+          <div className="border-t border-line pt-3 space-y-1 text-sm">
+            <div className="flex justify-between text-ink-muted">
+              <span>Subtotal</span>
+              <span className="tabular">{currency(entry.total + entry.discount)}</span>
+            </div>
+            <div className="flex justify-between text-success">
+              <span>Desconto</span>
+              <span className="tabular">− {currency(entry.discount)}</span>
+            </div>
+          </div>
+        ) : null}
+
         <div className="flex items-center justify-between border-t border-line pt-4">
           <p className="text-ink-muted">Total</p>
           <p className="font-display text-xl font-semibold text-ink tabular">{currency(entry.total)}</p>
@@ -885,7 +1118,217 @@ function RevenueDetailModal({
             <Ban size={14} /> Cancelar venda
           </button>
         )}
+
+        {onDeleteSale && (
+          <button
+            onClick={onDeleteSale}
+            className="w-full inline-flex items-center justify-center gap-1.5 text-sm font-medium px-3 py-2 rounded-lg text-ink-faint hover:bg-danger-soft hover:text-danger transition-colors"
+          >
+            <Trash2 size={14} /> Excluir venda (lançada por engano)
+          </button>
+        )}
       </div>
     </Modal>
+  );
+}
+
+// Bloco do boleto no detalhe da venda:
+// - pago: mostra quando o paciente pagou e quanto caiu (já sem a tarifa);
+// - pendente: link + linha digitável, aviso se venceu e "Alterar vencimento".
+function BoletoPanel({
+  entry,
+  onChangeDueDate,
+  patientPhone,
+}: {
+  entry: RevenueEntry;
+  onChangeDueDate: (dueDate: string) => Promise<string | null>;
+  patientPhone?: string;
+}) {
+  const boleto = entry.boleto!;
+  const overdue = isBoletoOverdue(entry);
+  const [editing, setEditing] = useState(false);
+  const [newDate, setNewDate] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fmt = (d: string) => new Date(d).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+
+  if (entry.status === "pago") {
+    return (
+      <div className="rounded-lg bg-success-soft p-3 text-sm space-y-0.5">
+        <p className="font-medium text-success">Boleto pago{boleto.paidAt ? ` em ${fmt(boleto.paidAt)}` : ""}</p>
+        {typeof boleto.netValue === "number" && (
+          <p className="text-xs text-ink-muted">
+            Caiu no Asaas: <span className="tabular font-medium text-ink">{currency(boleto.netValue)}</span> (tarifa de{" "}
+            {currency(Math.max(0, entry.total - boleto.netValue))})
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  async function save() {
+    if (!newDate) return;
+    setSaving(true);
+    setError(null);
+    const err = await onChangeDueDate(newDate);
+    setSaving(false);
+    if (err) setError(err);
+    else setEditing(false);
+  }
+
+  return (
+    <div className={`rounded-lg p-3 space-y-2 text-sm ${overdue ? "bg-danger-soft" : "bg-surface-soft"}`}>
+      <p className={`text-xs flex items-center gap-1 ${overdue ? "text-danger font-medium" : "text-ink-faint"}`}>
+        {overdue && <AlertTriangle size={12} />}
+        Boleto · {overdue ? "venceu" : "vence"} em {fmt(boleto.dueDate)}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <BoletoActions url={boleto.url} barcode={boleto.barcode} />
+        <WhatsAppLink
+          phone={patientPhone}
+          label="Enviar no WhatsApp"
+          className="!px-2.5 !py-1.5 !text-xs !rounded-md"
+          message={boletoWhatsAppMessage(entry.patientName ?? "", [
+            { amount: entry.total, dueDate: boleto.dueDate, url: boleto.url, barcode: boleto.barcode },
+          ])}
+        />
+      </div>
+
+      {editing ? (
+        <div className="space-y-1.5 pt-1">
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              className="input flex-1"
+              min={todayISO()}
+              value={newDate}
+              onChange={(e) => setNewDate(e.target.value)}
+            />
+            <button type="button" onClick={save} disabled={!newDate || saving} className="btn-primary !w-auto px-3">
+              {saving ? "Salvando..." : "Salvar"}
+            </button>
+            <button type="button" onClick={() => setEditing(false)} className="text-xs text-ink-faint hover:text-ink">
+              Voltar
+            </button>
+          </div>
+          <p className="text-[12px] text-ink-faint">
+            O link do boleto continua o mesmo — a linha digitável muda, então copie de novo antes de reenviar.
+          </p>
+          {error && <p className="text-xs text-danger">{error}</p>}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-blue hover:underline"
+        >
+          <CalendarClock size={13} /> Alterar vencimento
+        </button>
+      )}
+    </div>
+  );
+}
+
+function defaultDueDate() {
+  return new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+}
+
+// Escolha de paciente digitando o nome (em vez de rolar um <select> com
+// todos). Vazio = venda avulsa. Com boleto, marca quem não tem CPF.
+function PatientPicker({
+  patients,
+  value,
+  onChange,
+  warnNoCpf,
+}: {
+  patients: PatientOption[];
+  value: string;
+  onChange: (id: string) => void;
+  warnNoCpf: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const selected = patients.find((p) => p.id === value);
+
+  const results = useMemo(() => {
+    const q = normalize(query.trim());
+    const list = q ? patients.filter((p) => normalize(p.name).includes(q)) : patients;
+    return list.slice(0, 8);
+  }, [patients, query]);
+
+  if (selected) {
+    return (
+      <div className="input flex items-center gap-2">
+        <PatientAvatar name={selected.name} size={22} />
+        <span className="flex-1 truncate text-ink">{selected.name}</span>
+        {warnNoCpf && !selected.hasCpf && (
+          <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-warning-soft text-warning">sem CPF</span>
+        )}
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          className="text-ink-faint hover:text-ink"
+          aria-label="Trocar paciente"
+          title="Trocar paciente"
+        >
+          <X size={14} />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      <UserRound size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" />
+      <input
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault(); // não finaliza a venda sem querer
+            if (results[0] && query.trim()) {
+              onChange(results[0].id);
+              setQuery("");
+              setOpen(false);
+            }
+          }
+        }}
+        placeholder="Venda avulsa — ou digite o nome do paciente"
+        className="input !pl-9"
+      />
+      {open && query.trim() && (
+        <ul className="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto rounded-lg border border-line bg-surface shadow-lg py-1">
+          {results.length === 0 ? (
+            <li className="px-3 py-2 text-sm text-ink-faint">Nenhum paciente com esse nome.</li>
+          ) : (
+            results.map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  // onMouseDown (e não onClick) roda ANTES do blur do input
+                  // fechar a lista — senão o clique se perde.
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onChange(p.id);
+                    setQuery("");
+                    setOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left hover:bg-surface-soft"
+                >
+                  <PatientAvatar name={p.name} size={22} />
+                  <span className="flex-1 truncate text-ink">{p.name}</span>
+                  {warnNoCpf && !p.hasCpf && <span className="text-[12px] text-warning">sem CPF</span>}
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+      )}
+    </div>
   );
 }

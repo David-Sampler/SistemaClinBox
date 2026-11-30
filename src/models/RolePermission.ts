@@ -17,6 +17,12 @@ export interface IRolePermissions {
   clinicDocuments: boolean; // emitir/excluir atestado, laudo, receita, comparecimento
   catalog: boolean; // criar/editar/desativar serviços e produtos
   deletePatients: boolean; // desativar cadastro de paciente
+  // ver o FINANCEIRO (faturamento, recebimentos, despesas, relatórios).
+  // Desmarcado, a pessoa ainda registra venda em "Nova venda" — só não
+  // vê os totais da clínica. Padrão LIBERADO pros dois papéis, porque
+  // antes de existir essa opção todo mundo via (não muda nada até o
+  // admin desmarcar).
+  finance: boolean;
 }
 
 export interface IRolePermission {
@@ -37,6 +43,7 @@ export const DEFAULT_PERMISSIONS: Record<ConfigurableRole, IRolePermissions> = {
     clinicDocuments: true,
     catalog: true,
     deletePatients: true,
+    finance: true,
   },
   staff: {
     clinicalRecords: false,
@@ -44,6 +51,7 @@ export const DEFAULT_PERMISSIONS: Record<ConfigurableRole, IRolePermissions> = {
     clinicDocuments: false,
     catalog: false,
     deletePatients: false,
+    finance: true,
   },
 };
 
@@ -56,6 +64,7 @@ const RolePermissionSchema = new Schema<IRolePermission>(
       clinicDocuments: { type: Boolean, default: false },
       catalog: { type: Boolean, default: false },
       deletePatients: { type: Boolean, default: false },
+      finance: { type: Boolean, default: true },
     },
   },
   { timestamps: true }

@@ -8,14 +8,14 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 
-export type PermissionKey = "clinicalRecords" | "odontogram" | "clinicDocuments" | "catalog" | "deletePatients";
+export type PermissionKey = "clinicalRecords" | "odontogram" | "clinicDocuments" | "catalog" | "deletePatients" | "finance";
 
 type RolePermissions = Record<PermissionKey, boolean>;
 type PermissionsMap = { dentist: RolePermissions; staff: RolePermissions };
 
 const DEFAULTS: PermissionsMap = {
-  dentist: { clinicalRecords: true, odontogram: true, clinicDocuments: true, catalog: true, deletePatients: true },
-  staff: { clinicalRecords: false, odontogram: false, clinicDocuments: false, catalog: false, deletePatients: false },
+  dentist: { clinicalRecords: true, odontogram: true, clinicDocuments: true, catalog: true, deletePatients: true, finance: true },
+  staff: { clinicalRecords: false, odontogram: false, clinicDocuments: false, catalog: false, deletePatients: false, finance: true },
 };
 
 const PermissionsContext = createContext<{ permissions: PermissionsMap; loading: boolean; reload: () => void }>({

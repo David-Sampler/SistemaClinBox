@@ -80,6 +80,14 @@
 }
 
 @theme inline {
+  /* Fonte um degrau maior que o padrão do Tailwind (pedido da clínica:
+     os textos pequenos estavam difíceis de ler). xs 12→13px, sm 14→15px;
+     base (16px) e maiores continuam iguais. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.15rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.4rem;
+
   --color-porcelain: var(--porcelain);
   --color-surface: var(--surface);
   --color-surface-soft: var(--surface-soft);
@@ -410,7 +418,7 @@ html[data-palette="green"] main {
   border: 1px solid var(--line);
   background: var(--surface);
   padding: 0.5rem 0.75rem;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   color: var(--ink);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -435,7 +443,7 @@ html[data-palette="green"] main {
   border-radius: 0.625rem;
   background: linear-gradient(155deg, var(--blue), var(--blue-strong));
   color: white;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 500;
   padding: 0.5rem 1rem;
   box-shadow:
@@ -495,7 +503,7 @@ html[data-palette="green"] main {
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--line);
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 500;
   padding: 0.5rem 1rem;
   box-shadow: 0 1px 1px color-mix(in srgb, black 4%, transparent);

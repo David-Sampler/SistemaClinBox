@@ -20,6 +20,12 @@ export interface IPayment {
   paidDate?: Date;
   status: PaymentStatus;
   notes?: string;
+  // Boleto emitido pelo Asaas pra esta parcela (ver src/lib/asaas.ts).
+  // paidAt/netValue chegam pelo webhook quando o paciente paga.
+  boleto?: { asaasId: string; url: string; barcode?: string; paidAt?: Date; netValue?: number };
+  // Parcelas do mesmo CARNÊ compartilham este ID (o "parcelamento" no
+  // Asaas) — é o que agrupa "1/10 ... 10/10" na ficha do paciente.
+  asaasInstallment?: string;
   createdBy: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -43,6 +49,14 @@ const PaymentSchema = new Schema<IPayment>(
     paidDate: { type: Date },
     status: { type: String, enum: ["pendente", "pago", "atrasado", "cancelado"], default: "pendente" },
     notes: { type: String, trim: true },
+    boleto: {
+      type: new Schema(
+        { asaasId: String, url: String, barcode: String, paidAt: Date, netValue: Number },
+        { _id: false }
+      ),
+      default: undefined,
+    },
+    asaasInstallment: { type: String },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true }
@@ -50,5 +64,7 @@ const PaymentSchema = new Schema<IPayment>(
 
 PaymentSchema.index({ patient: 1, dueDate: -1 });
 PaymentSchema.index({ status: 1, dueDate: 1 });
+PaymentSchema.index({ "boleto.asaasId": 1 }, { sparse: true });
+PaymentSchema.index({ asaasInstallment: 1 }, { sparse: true });
 
 export const Payment: Model<IPayment> = models.Payment || model<IPayment>("Payment", PaymentSchema);

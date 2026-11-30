@@ -12,13 +12,16 @@ import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { LayoutDashboard, Users, CalendarDays, Wallet, ShoppingCart, Stethoscope, UserCog, Settings, LogOut } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { usePermission } from "@/components/permissions-provider";
 
 const links = [
   { href: "/", label: "Início", icon: LayoutDashboard },
   { href: "/pacientes", label: "Pacientes", icon: Users },
   { href: "/agenda", label: "Agenda", icon: CalendarDays },
   { href: "/financeiro", label: "Financeiro", icon: Wallet },
-  { href: "/vendas", label: "Vendas", icon: ShoppingCart },
+  // "Nova venda" = só a comanda (sem os totais da clínica); histórico e
+  // painel de vendas ficam no Financeiro.
+  { href: "/vendas", label: "Nova venda", icon: ShoppingCart },
   { href: "/servicos", label: "Serviços", icon: Stethoscope },
   { href: "/equipe", label: "Equipe", icon: UserCog },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
@@ -35,6 +38,9 @@ export function Nav({
   userRole: string;
 }) {
   const pathname = usePathname();
+  // Sem acesso ao Financeiro (Equipe → Permissões), o item some do menu.
+  const canFinance = usePermission("finance");
+  const visibleLinks = links.filter((l) => l.href !== "/financeiro" || canFinance);
 
   return (
     // md:pb-16 (bem mais que o padding de cima) é de propósito: em modo
@@ -49,7 +55,7 @@ export function Nav({
       </Link>
 
       <nav className="flex-1 flex md:flex-col items-center gap-1 mx-4 md:mx-0 md:mt-8 overflow-x-auto">
-        {links.map(({ href, label, icon: Icon }) => {
+        {visibleLinks.map(({ href, label, icon: Icon }) => {
           // marca o link ativo comparando com a rota atual
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
           return (
