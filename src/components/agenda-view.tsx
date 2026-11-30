@@ -1,4 +1,4 @@
-// Visão interativa da AGENDA: duas formas de ver as consultas — "Dia"
+// Visão interativa da AGENDA (abre na "Semana"): duas formas de ver as consultas — "Dia"
 // (uma coluna por dentista) e "Semana" (uma coluna por dia, com as
 // consultas de todos os dentistas juntas) — com navegação por
 // dia/semana, criação de consulta num modal e um painel lateral para
@@ -123,7 +123,10 @@ export function AgendaView({
   // levava pra agenda e exigia mais um clique pra abrir o formulário.
   autoOpenNew?: boolean;
 }) {
-  const [view, setView] = useState<View>("day");
+  // Abre na SEMANA por padrão (pedido da clínica: é a visão mais usada
+  // pra encaixar paciente). "Dia" continua a um clique, e clicar no nome
+  // de um dentista ainda leva pro dia da próxima consulta dele.
+  const [view, setView] = useState<View>("week");
   const [date, setDate] = useState(todayISO());
   // Enquanto isso for true, a tela "segue" o dia de hoje sozinha — se a
   // pessoa deixar a aba aberta passando da meia-noite, o "Hoje" nunca
