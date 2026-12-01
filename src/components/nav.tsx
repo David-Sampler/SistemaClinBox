@@ -184,7 +184,7 @@ function DesktopSidebar({
   return (
     // pb-6 + o cartão do usuário no rodapé; overflow só no meio (lista).
     <aside
-      className={`print:hidden hidden md:flex ${collapsed ? "w-[76px]" : "w-[248px]"} sticky top-0 h-screen shrink-0 flex-col border-r border-sidebar-line bg-sidebar transition-[width] duration-200`}
+      className={`print:hidden hidden md:flex ${collapsed ? "w-[76px]" : "w-[248px]"} sticky top-0 z-30 h-screen shrink-0 flex-col border-r border-sidebar-line bg-sidebar transition-[width] duration-200`}
     >
       {/* Cabeçalho: inicial + nome da clínica (texto, sem logo) */}
       <div className={`flex items-center px-3 pt-5 pb-4 ${collapsed ? "flex-col gap-3" : "gap-2.5"}`}>

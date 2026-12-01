@@ -44,6 +44,7 @@ type View = "day" | "week";
 // Altura (em px) de cada hora na grade. A faixa de horas exibida vem do
 // HORÁRIO DE FUNCIONAMENTO da clínica (Configurações → Agenda).
 const HOUR_PX = 60;
+const MIN_BLOCK_PX = 28;
 
 const STATUS_FLOW: { value: string; label: string }[] = [
   { value: "agendado", label: "Agendado" },
@@ -104,7 +105,9 @@ function assignLanes(appts: Appointment[]) {
   const laneEndTimes: number[] = [];
   const placed = sorted.map((appt) => {
     const start = new Date(appt.start).getTime();
-    const end = new Date(appt.end).getTime();
+    // Usa o fim "visual" (altura mínima do cartão) pra que consultas
+    // curtas e coladas não fiquem uma por cima da outra.
+    const end = Math.max(new Date(appt.end).getTime(), start + MIN_BLOCK_PX * (3600000 / HOUR_PX));
     let lane = laneEndTimes.findIndex((endTime) => endTime <= start);
     if (lane === -1) {
       lane = laneEndTimes.length;
@@ -437,8 +440,8 @@ export function AgendaView({
   return (
     <div className="space-y-4">
       {/* Barra de navegação: período + alternador de visão + filtro + ação principal */}
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface/80 p-2 shadow-sm shadow-ink/[0.02] backdrop-blur-sm">
-        <div className="flex items-center gap-1 bg-surface-soft rounded-lg p-1">
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface/80 p-2 shadow-sm shadow-ink/[0.02] backdrop-blur-sm xl:flex-nowrap">
+        <div className="flex h-10 shrink-0 items-center gap-1 bg-surface-soft rounded-lg p-1">
           <button
             onClick={goPrev}
             className="w-8 h-8 flex items-center justify-center rounded-md text-ink-muted hover:bg-surface transition-colors"
@@ -464,7 +467,7 @@ export function AgendaView({
           </button>
         </div>
 
-        <p className="font-display text-lg font-semibold text-ink capitalize leading-tight">
+        <p className="shrink-0 whitespace-nowrap px-1 font-display text-lg font-semibold text-ink capitalize leading-tight">
           {periodLabel}
         </p>
 
@@ -475,11 +478,11 @@ export function AgendaView({
             setFollowingToday(false);
             setDate(e.target.value);
           }}
-          className="rounded-md bg-surface-soft px-2.5 py-1.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-blue/20 cursor-pointer"
+          className="h-10 shrink-0 rounded-lg bg-surface-soft px-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-blue/20 cursor-pointer"
         />
 
         {/* Alternador Dia / Semana */}
-        <div className="flex items-center gap-1 bg-surface-soft rounded-lg p-1">
+        <div className="flex h-10 shrink-0 items-center gap-1 bg-surface-soft rounded-lg p-1">
           {(["day", "week"] as View[]).map((v) => (
             <button
               key={v}
@@ -494,10 +497,10 @@ export function AgendaView({
         </div>
 
         {/* Confirmar amanhã (WhatsApp) e bloquear horário */}
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto xl:flex-nowrap">
           <button
             onClick={() => setShowConfirm(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-success-soft px-3 text-sm font-semibold text-success hover:brightness-95"
+            className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-success-soft px-3 text-sm font-semibold text-success hover:brightness-95"
           >
             <CalendarCheck2 size={16} /> Confirmar amanhã
             {toConfirmCount > 0 && (
@@ -506,9 +509,11 @@ export function AgendaView({
           </button>
           <button
             onClick={() => setShowBlockForm(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-surface-soft px-3 text-sm font-medium text-ink-muted hover:bg-surface hover:text-ink"
+            className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-surface-soft px-3 text-sm font-medium text-ink-muted hover:bg-surface hover:text-ink"
+            title="Bloquear horário"
+            aria-label="Bloquear horário"
           >
-            <Ban size={16} /> Bloquear horário
+            <Ban size={16} /> <span className="xl:hidden 2xl:inline">Bloquear horário</span>
           </button>
         </div>
 
@@ -517,7 +522,7 @@ export function AgendaView({
           <select
             value={dentistFilter}
             onChange={(e) => setDentistFilter(e.target.value)}
-            className="min-w-0 flex-1 rounded-lg bg-surface-soft px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-blue/20 sm:flex-none"
+            className="h-10 min-w-0 flex-1 rounded-lg bg-surface-soft px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-blue/20 sm:flex-none sm:max-w-[200px]"
           >
             <option value="">Todos os dentistas</option>
             {dentists.map((d) => (
@@ -527,7 +532,7 @@ export function AgendaView({
             ))}
           </select>
 
-          <button onClick={() => openNewAppointment()} className="btn-primary shrink-0 shadow-sm shadow-blue/20">
+          <button onClick={() => openNewAppointment()} className="btn-primary h-10 shrink-0 whitespace-nowrap shadow-sm shadow-blue/20">
             <Plus size={16} /> <span className="sm:hidden">Agendar</span>
             <span className="hidden sm:inline">Novo agendamento</span>
           </button>
@@ -1119,7 +1124,12 @@ function AppointmentBlock({
   const end = new Date(appt.end);
   const top = minutesToTop(start, startHour);
   const baseHeight = ((end.getTime() - start.getTime()) / 60000 / 60) * HOUR_PX;
-  const height = Math.max(baseHeight, appt.procedure ? 72 : 32);
+  // Altura real do horário (com 2px de folga entre cartões colados).
+  // Cartão curto mostra só "hora · nome"; o procedimento aparece quando cabe.
+  const height = Math.max(baseHeight - 2, MIN_BLOCK_PX);
+  const short = height < 46;
+  const showTag = !!appt.procedure && height >= 64;
+  const showProcedure = !!appt.procedure && height >= 84;
 
   // Cor de fundo/texto vem do STATUS (como sempre foi); a cor da BORDA
   // esquerda vem do TIPO quando definido (mais chamativo que a bolinha
@@ -1178,27 +1188,27 @@ function AppointmentBlock({
             ? TYPE_LABELS[appt.type] ?? appt.type
             : undefined
       }
-      className={`absolute z-10 hover:z-20 ${usesLanes ? "px-1" : "left-1 right-1 px-2"} py-1.5 rounded-xl border-l-4 text-left overflow-hidden shadow-sm shadow-ink/[0.04] hover:brightness-95 hover:shadow-md hover:scale-[1.01] transition-[filter,box-shadow,transform] ${compact ? "py-1" : "py-1.5"} ${borderColor} ${statusStyle.bg} ${statusStyle.text}`}
+      className={`absolute z-10 hover:z-20 ${usesLanes ? "px-1" : "left-1 right-1 px-2"} ${short ? "!py-1 flex items-center" : ""} rounded-lg border-l-4 text-left overflow-hidden shadow-sm shadow-ink/[0.04] hover:brightness-95 hover:shadow-md hover:scale-[1.01] transition-[filter,box-shadow,transform] ${compact ? "py-1" : "py-1.5"} ${borderColor} ${statusStyle.bg} ${statusStyle.text}`}
     >
       <div className="flex min-w-0 flex-col gap-0.5">
         <p className={`font-semibold leading-tight truncate inline-flex items-center gap-1.5 ${compact ? "text-[12px]" : "text-[12px]"}`}>
           {overdue && <Clock3 size={11} className="shrink-0 text-warning" />}
           {appt.type && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${TYPE_DOT_COLORS[appt.type] ?? "bg-ink-faint"}`} />}
           <span className="truncate">{start.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
-          {!compact && <span className="truncate">· {appt.patient?.name ?? appt.patientName ?? "Paciente"}</span>}
+          {(!compact || short) && <span className="truncate font-medium">· {appt.patient?.name ?? appt.patientName ?? "Paciente"}</span>}
         </p>
-        {compact && (
+        {compact && !short && (
           <p className="text-[12px] leading-tight truncate font-medium opacity-95">
             {appt.patient?.name ?? appt.patientName ?? "Paciente"}
           </p>
         )}
-        {appt.procedure && (
+        {showTag && (
           <div className={`inline-flex w-fit items-center rounded-full border border-current/10 bg-current/10 px-1.5 py-0.5 font-semibold uppercase tracking-[0.08em] opacity-90 ${compact ? "text-[8.5px]" : "text-[9.5px]"}`}>
             Procedimento
           </div>
         )}
-        {appt.procedure && (
-          <p className={`leading-snug whitespace-normal break-words opacity-90 font-medium ${compact ? "text-[11px]" : "text-[10.5px]"}`}>
+        {showProcedure && (
+          <p className={`leading-snug line-clamp-2 whitespace-normal break-words opacity-90 font-medium ${compact ? "text-[11px]" : "text-[10.5px]"}`}>
             {appt.procedure}
           </p>
         )}

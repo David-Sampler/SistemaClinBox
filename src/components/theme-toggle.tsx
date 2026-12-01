@@ -7,7 +7,7 @@
 "use client";
 
 import { useState } from "react";
-import { Palette } from "lucide-react";
+import { Check, Palette } from "lucide-react";
 
 type PaletteName = "saude" | "clinic" | "green";
 
@@ -81,7 +81,18 @@ function applyPalette(next: PaletteName) {
   body.style.color = tokens["--ink"];
 }
 
+// Amostra de cor de cada tema (fundo + destaque), mostrada no menu.
+const paletteSwatch: Record<PaletteName, { bg: string; accent: string }> = {
+  saude: { bg: "#162936", accent: "#3f87a6" },
+  clinic: { bg: "#ffffff", accent: "#6d45dd" },
+  green: { bg: "#19191c", accent: "#c6f135" },
+};
+
+// Botão abre um menu com os temas: a pessoa CLICA no que quer e ele fica
+// (antes cada clique pulava pro próximo, e quem passava do desejado
+// voltava pro primeiro).
 export function ThemeToggle() {
+  const [open, setOpen] = useState(false);
   const [palette, setPalette] = useState<PaletteName>(() => {
     if (typeof window === "undefined") return "saude";
 
@@ -91,23 +102,83 @@ export function ThemeToggle() {
     return initial;
   });
 
-  function cycle() {
-    const next = ORDER[(ORDER.indexOf(palette) + 1) % ORDER.length];
+  function choose(next: PaletteName) {
     setPalette(next);
-    localStorage.setItem(STORAGE_KEY, next);
+    try {
+      localStorage.setItem(STORAGE_KEY, next);
+    } catch {}
     applyPalette(next);
+    setOpen(false);
   }
 
   return (
-    <button
-      onClick={cycle}
-      className="group relative w-11 h-11 shrink-0 rounded-lg flex items-center justify-center text-sidebar-text-muted hover:bg-sidebar-hover hover:text-sidebar-text transition-colors"
-      aria-label={paletteLabels[palette]}
-    >
-      <Palette size={18} />
-      <span className="pointer-events-none absolute left-full top-1/2 -translate-y-1/2 ml-3 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-xs font-medium text-porcelain opacity-0 scale-95 transition-all group-hover:opacity-100 group-hover:scale-100 z-50 hidden md:block">
-        {paletteLabels[palette]} · trocar
-      </span>
-    </button>
+    <span className="relative inline-flex">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className="group relative w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-sidebar-text-muted hover:bg-sidebar-hover hover:text-sidebar-text transition-colors"
+        aria-label={`${paletteLabels[palette]} · escolher`}
+      >
+        <Palette size={17} />
+        {!open && (
+          <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-xs font-medium text-porcelain opacity-0 scale-95 transition-all group-hover:opacity-100 group-hover:scale-100 z-50 hidden md:block">
+            Escolher tema
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <>
+          <button
+            type="button"
+            aria-label="Fechar"
+            className="fixed inset-0 z-40 cursor-default"
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpen(false);
+            }}
+          />
+          <div
+            role="menu"
+            className="absolute bottom-full left-0 z-50 mb-2 w-56 rounded-2xl border border-line bg-surface p-1.5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">Tema</p>
+            {ORDER.map((name) => {
+              const active = name === palette;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  onClick={() => choose(name)}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[15px] transition-colors ${
+                    active ? "bg-surface-soft font-semibold text-ink" : "text-ink hover:bg-surface-soft"
+                  }`}
+                >
+                  <span
+                    className="relative h-6 w-6 shrink-0 overflow-hidden rounded-full border border-line"
+                    style={{ background: paletteSwatch[name].bg }}
+                  >
+                    <span
+                      className="absolute bottom-0 right-0 h-3 w-3 rounded-tl-full"
+                      style={{ background: paletteSwatch[name].accent }}
+                    />
+                  </span>
+                  <span className="flex-1">{paletteLabels[name].replace("Tema: ", "")}</span>
+                  {active && <Check size={16} className="text-ink-muted" />}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </span>
   );
 }
