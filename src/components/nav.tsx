@@ -21,6 +21,7 @@ import { signOut } from "next-auth/react";
 import {
   Bell,
   CalendarDays,
+  ChevronDown,
   ChevronsLeft,
   ChevronsRight,
   LayoutDashboard,
@@ -213,11 +214,30 @@ function DesktopSidebar({
           onClick={() => setNewOpen((v) => !v)}
           aria-expanded={newOpen}
           aria-label="Criar novo"
-          className={`group relative flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue font-semibold leading-none text-white shadow-md shadow-blue/25 transition hover:brightness-110 ${collapsed ? "mx-auto !w-11" : ""}`}
+          className={`group relative flex items-center rounded-xl bg-blue font-semibold text-white shadow-md shadow-blue/25 transition hover:brightness-110 ${
+            collapsed ? "mx-auto h-11 w-11 justify-center" : "h-12 w-full gap-3 pl-1.5 pr-2"
+          }`}
         >
-          <Plus size={18} strokeWidth={2.4} className="shrink-0" />
-          {!collapsed && <span className="text-[15px] leading-none">Novo</span>}
-          {collapsed && <Tooltip>Novo</Tooltip>}
+          {collapsed ? (
+            <>
+              <Plus size={18} strokeWidth={2.4} className="shrink-0" />
+              <Tooltip>Novo</Tooltip>
+            </>
+          ) : (
+            <>
+              {/* Modelo B: ícone num quadrado escuro + dica do que cria + seta de menu */}
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#0d0d0f] text-blue">
+                <Plus size={18} strokeWidth={2.6} />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col text-left leading-none">
+                <span className="text-[15px] font-bold">Novo</span>
+                <span className="mt-1 truncate text-[11px] font-medium opacity-75">Consulta, paciente, venda</span>
+              </span>
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-black/10">
+                <ChevronDown size={16} strokeWidth={2.4} className={`transition-transform ${newOpen ? "rotate-180" : ""}`} />
+              </span>
+            </>
+          )}
         </button>
         {newOpen && (
           <>

@@ -43,10 +43,14 @@ type View = "day" | "week";
 
 // Altura (em px) de cada hora na grade. A faixa de horas exibida vem do
 // HORÁRIO DE FUNCIONAMENTO da clínica (Configurações → Agenda).
-const HOUR_PX = 60;
-const MIN_BLOCK_PX = 32;
-// Cartão com procedimento precisa de altura pra mostrar hora, nome, etiqueta e procedimento.
-const MIN_BLOCK_PROCEDURE_PX = 76;
+// Altura de 1 hora na grade: 128px faz uma consulta de 30 min (64px)
+// caber hora + nome em até 2 linhas, sem cortar.
+const HOUR_PX = 128;
+// Altura mínima do cartão = 30 min (64px). Com a etiqueta ao lado da hora,
+// hora + nome + procedimento cabem em 3 linhas, então consultas seguidas
+// de 30 min ficam em largura total (uma embaixo da outra, sem espremer).
+const MIN_BLOCK_PX = 62;
+const MIN_BLOCK_PROCEDURE_PX = 62;
 
 const STATUS_FLOW: { value: string; label: string }[] = [
   { value: "agendado", label: "Agendado" },
@@ -104,13 +108,25 @@ function assignLanes(appts: Appointment[]) {
   const sorted = [...appts].sort(
     (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime()
   );
-  const laneEndTimes: number[] = [];
-  const placed = sorted.map((appt) => {
+  // Agrupa em "blocos" de consultas que se cruzam: só dentro de cada bloco
+  // os cartões dividem a largura; o resto do dia continua em largura total.
+  const result: { appt: Appointment; lane: number; laneCount: number }[] = [];
+  let group: { appt: Appointment; lane: number }[] = [];
+  let laneEndTimes: number[] = [];
+  let groupEnd = -Infinity;
+  const flush = () => {
+    const laneCount = laneEndTimes.length || 1;
+    group.forEach((g) => result.push({ ...g, laneCount }));
+    group = [];
+    laneEndTimes = [];
+  };
+  for (const appt of sorted) {
     const start = new Date(appt.start).getTime();
     // Usa o fim "visual" (altura mínima do cartão) pra que consultas
     // curtas e coladas não fiquem uma por cima da outra.
     const minPx = appt.procedure ? MIN_BLOCK_PROCEDURE_PX : MIN_BLOCK_PX;
     const end = Math.max(new Date(appt.end).getTime(), start + minPx * (3600000 / HOUR_PX));
+    if (start >= groupEnd) flush();
     let lane = laneEndTimes.findIndex((endTime) => endTime <= start);
     if (lane === -1) {
       lane = laneEndTimes.length;
@@ -118,10 +134,11 @@ function assignLanes(appts: Appointment[]) {
     } else {
       laneEndTimes[lane] = end;
     }
-    return { appt, lane };
-  });
-  const laneCount = laneEndTimes.length || 1;
-  return placed.map(({ appt, lane }) => ({ appt, lane, laneCount }));
+    group.push({ appt, lane });
+    groupEnd = Math.max(groupEnd, end);
+  }
+  flush();
+  return result;
 }
 
 export function AgendaView({
@@ -1132,6 +1149,8 @@ function AppointmentBlock({
   // Sempre mostra todas as informações; consultas coladas que não cabem
   // na mesma altura vão pra raias lado a lado (ver assignLanes).
   const height = Math.max(baseHeight - 2, appt.procedure ? MIN_BLOCK_PROCEDURE_PX - 2 : MIN_BLOCK_PX - 2);
+  // Cartão de 30 min: 1 linha pra cada informação; maiores: até 2 linhas.
+  const clamp = height < 90 ? "line-clamp-1" : "line-clamp-2";
 
   // Cor de fundo/texto vem do STATUS (como sempre foi); a cor da BORDA
   // esquerda vem do TIPO quando definido (mais chamativo que a bolinha
@@ -1183,34 +1202,34 @@ function AppointmentBlock({
         onClick();
       }}
       style={style}
-      title={
-        overdue
-          ? "Atrasada — passou do horário e continua sem baixa"
-          : appt.type
-            ? TYPE_LABELS[appt.type] ?? appt.type
-            : undefined
-      }
-      className={`absolute z-10 hover:z-20 ${usesLanes ? "px-1" : "left-1 right-1 px-2"} rounded-lg border-l-4 text-left overflow-hidden shadow-sm shadow-ink/[0.04] hover:brightness-95 hover:shadow-md hover:scale-[1.01] transition-[filter,box-shadow,transform] ${compact ? "py-1" : "py-1.5"} ${borderColor} ${statusStyle.bg} ${statusStyle.text}`}
+      title={[
+        `${start.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${appt.patient?.name ?? appt.patientName ?? "Paciente"}`,
+        appt.procedure,
+        appt.type ? TYPE_LABELS[appt.type] ?? appt.type : null,
+        overdue ? "Atrasada — passou do horário e continua sem baixa" : null,
+      ]
+        .filter(Boolean)
+        .join("\n")}
+      className={`absolute z-10 hover:z-20 ${usesLanes ? "px-1" : "left-1 right-1 px-2"} rounded-lg border-l-4 text-left overflow-hidden shadow-sm shadow-ink/[0.04] hover:brightness-95 hover:shadow-md transition-[filter,box-shadow,transform] ${compact ? "py-1" : "py-1.5"} ${borderColor} ${statusStyle.bg} ${statusStyle.text}`}
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        <p className={`font-semibold leading-tight truncate inline-flex items-center gap-1.5 ${compact ? "text-[12px]" : "text-[12px]"}`}>
+        {/* Linha 1: hora + etiqueta PROCEDIMENTO ao lado (economiza uma linha) */}
+        <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold leading-tight">
           {overdue && <Clock3 size={11} className="shrink-0 text-warning" />}
           {appt.type && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${TYPE_DOT_COLORS[appt.type] ?? "bg-ink-faint"}`} />}
-          <span className="truncate">{start.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
-          {!compact && <span className="truncate font-medium">· {appt.patient?.name ?? appt.patientName ?? "Paciente"}</span>}
+          <span className="shrink-0">{start.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
+          {appt.procedure && (
+            <span className="ml-auto min-w-0 truncate rounded-full border border-current/10 bg-current/10 px-1.5 py-px text-[8.5px] font-semibold uppercase tracking-[0.08em] opacity-90">
+              Procedimento
+            </span>
+          )}
+        </div>
+        {/* Linha 2: paciente */}
+        <p className={`text-[12px] leading-tight break-words font-medium opacity-95 ${clamp}`}>
+          {appt.patient?.name ?? appt.patientName ?? "Paciente"}
         </p>
-        {compact && (
-          <p className="text-[12px] leading-tight truncate font-medium opacity-95">
-            {appt.patient?.name ?? appt.patientName ?? "Paciente"}
-          </p>
-        )}
         {appt.procedure && (
-          <div className={`inline-flex w-fit items-center rounded-full border border-current/10 bg-current/10 px-1.5 py-0.5 font-semibold uppercase tracking-[0.08em] opacity-90 ${compact ? "text-[8.5px]" : "text-[9.5px]"}`}>
-            Procedimento
-          </div>
-        )}
-        {appt.procedure && (
-          <p className={`leading-snug line-clamp-2 whitespace-normal break-words opacity-90 font-medium ${compact ? "text-[11px]" : "text-[10.5px]"}`}>
+          <p className={`leading-tight whitespace-normal break-words opacity-90 font-medium text-[11px] ${clamp}`}>
             {appt.procedure}
           </p>
         )}
