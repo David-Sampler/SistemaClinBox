@@ -213,10 +213,10 @@ function DesktopSidebar({
           onClick={() => setNewOpen((v) => !v)}
           aria-expanded={newOpen}
           aria-label="Criar novo"
-          className={`group relative flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue font-semibold text-white shadow-md shadow-blue/25 transition hover:brightness-110 ${collapsed ? "mx-auto !w-11" : ""}`}
+          className={`group relative flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue font-semibold leading-none text-white shadow-md shadow-blue/25 transition hover:brightness-110 ${collapsed ? "mx-auto !w-11" : ""}`}
         >
-          <Plus size={18} strokeWidth={2.4} />
-          {!collapsed && <span className="text-[15px]">Novo</span>}
+          <Plus size={18} strokeWidth={2.4} className="shrink-0" />
+          {!collapsed && <span className="text-[15px] leading-none">Novo</span>}
           {collapsed && <Tooltip>Novo</Tooltip>}
         </button>
         {newOpen && (
