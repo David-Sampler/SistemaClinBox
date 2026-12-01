@@ -8,7 +8,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Ban, Banknote, CalendarClock, CreditCard, ExternalLink, FileText, QrCode, ShieldCheck, Split, UserRound, X, Minus, Plus, Search, ShoppingBag, Trash2, Stethoscope, Package, Wallet } from "lucide-react";
 import { PatientAvatar } from "@/components/patient-avatar";
 import { Modal } from "@/components/modal";
@@ -1235,6 +1235,21 @@ function defaultDueDate() {
 
 // Escolha de paciente digitando o nome (em vez de rolar um <select> com
 // todos). Vazio = venda avulsa. Com boleto, marca quem não tem CPF.
+// Marca no nome o trecho que bate com a busca (ignorando acento/maiúscula).
+function highlight(name: string, query: string) {
+  const q = normalize(query.trim());
+  if (!q) return name;
+  const idx = normalize(name).indexOf(q);
+  if (idx < 0) return name;
+  return (
+    <>
+      {name.slice(0, idx)}
+      <mark className="rounded bg-blue/25 text-ink">{name.slice(idx, idx + q.length)}</mark>
+      {name.slice(idx + q.length)}
+    </>
+  );
+}
+
 function PatientPicker({
   patients,
   value,
@@ -1248,30 +1263,55 @@ function PatientPicker({
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  // Item destacado na lista (setas ↑ ↓ do teclado + Enter escolhe).
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
   const selected = patients.find((p) => p.id === value);
 
-  const results = useMemo(() => {
-    const q = normalize(query.trim());
-    const list = q ? patients.filter((p) => normalize(p.name).includes(q)) : patients;
-    return list.slice(0, 8);
+  // Busca por NOME (sem ligar pra acento/maiúscula, qualquer parte do nome)
+  // ou por TELEFONE (só os números). Sem nada digitado, mostra os primeiros
+  // da lista pra pessoa já poder escolher clicando.
+  const { results, total } = useMemo(() => {
+    const raw = query.trim();
+    const q = normalize(raw);
+    const digits = raw.replace(/\D/g, "");
+    const words = q.split(/\s+/).filter(Boolean);
+    const list = !raw
+      ? patients
+      : patients.filter((p) => {
+          const name = normalize(p.name);
+          const byName = words.length > 0 && words.every((w) => name.includes(w));
+          const byPhone = digits.length >= 3 && (p.phone ?? "").replace(/\D/g, "").includes(digits);
+          return byName || byPhone;
+        });
+    return { results: list.slice(0, 30), total: list.length };
   }, [patients, query]);
+
+  function pick(id: string) {
+    onChange(id);
+    setQuery("");
+    setOpen(false);
+    setActive(0);
+  }
 
   if (selected) {
     return (
       <div className="input flex items-center gap-2">
         <PatientAvatar name={selected.name} size={22} />
-        <span className="flex-1 truncate text-ink">{selected.name}</span>
+        <span className="min-w-0 flex-1 truncate text-ink">
+          {selected.name}
+          {selected.phone && <span className="ml-2 text-[13px] text-ink-faint">{selected.phone}</span>}
+        </span>
         {warnNoCpf && !selected.hasCpf && (
           <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-warning-soft text-warning">sem CPF</span>
         )}
         <button
           type="button"
           onClick={() => onChange("")}
-          className="text-ink-faint hover:text-ink"
+          className="rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-surface-soft hover:text-ink"
           aria-label="Trocar paciente"
-          title="Trocar paciente"
         >
-          <X size={14} />
+          Trocar
         </button>
       </div>
     );
@@ -1279,55 +1319,107 @@ function PatientPicker({
 
   return (
     <div className="relative">
-      <UserRound size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" />
+      <UserRound size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" />
       <input
+        ref={inputRef}
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
           setOpen(true);
+          setActive(0);
         }}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setOpen(true);
+            setActive((a) => Math.min(a + 1, results.length - 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((a) => Math.max(a - 1, 0));
+          } else if (e.key === "Escape") {
+            setOpen(false);
+          } else if (e.key === "Enter") {
             e.preventDefault(); // não finaliza a venda sem querer
-            if (results[0] && query.trim()) {
-              onChange(results[0].id);
-              setQuery("");
-              setOpen(false);
-            }
+            if (open && results[active]) pick(results[active].id);
           }
         }}
-        placeholder="Venda avulsa — ou digite o nome do paciente"
-        className="input !pl-9"
+        placeholder="Nome ou telefone do paciente (ou venda avulsa)"
+        className="input !pl-9 !pr-36"
+        aria-label="Buscar paciente"
       />
-      {open && query.trim() && (
-        <ul className="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto rounded-lg border border-line bg-surface shadow-lg py-1">
-          {results.length === 0 ? (
-            <li className="px-3 py-2 text-sm text-ink-faint">Nenhum paciente com esse nome.</li>
-          ) : (
-            results.map((p) => (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  // onMouseDown (e não onClick) roda ANTES do blur do input
-                  // fechar a lista — senão o clique se perde.
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    onChange(p.id);
-                    setQuery("");
-                    setOpen(false);
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left hover:bg-surface-soft"
-                >
-                  <PatientAvatar name={p.name} size={22} />
-                  <span className="flex-1 truncate text-ink">{p.name}</span>
-                  {warnNoCpf && !p.hasCpf && <span className="text-[12px] text-warning">sem CPF</span>}
-                </button>
+      {/* Direita: limpar (quando tem texto) + botão LUPA que abre a busca */}
+      <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
+        {query && (
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setQuery("");
+              setActive(0);
+            }}
+            className="rounded-md p-1.5 text-ink-faint hover:text-ink"
+            aria-label="Limpar busca"
+          >
+            <X size={15} />
+          </button>
+        )}
+        <button
+          type="button"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            inputRef.current?.focus();
+            setOpen(true);
+          }}
+          className="btn-primary !h-9 !rounded-lg !px-3 !text-[14px]"
+          aria-label="Procurar paciente"
+          title="Procurar paciente"
+        >
+          <Search size={16} strokeWidth={2.4} /> Procurar
+        </button>
+      </div>
+
+      {open && (
+        <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-line bg-surface shadow-xl">
+          <p className="border-b border-line px-3 py-2 text-[12px] text-ink-muted">
+            {query.trim()
+              ? total === 0
+                ? "Nenhum paciente encontrado"
+                : `${total} paciente${total > 1 ? "s" : ""} encontrado${total > 1 ? "s" : ""}${total > results.length ? ` — mostrando ${results.length}` : ""}`
+              : `${patients.length} pacientes — digite pra filtrar`}
+          </p>
+          <ul className="max-h-72 overflow-y-auto py-1" role="listbox">
+            {total === 0 ? (
+              <li className="px-3 py-3 text-sm text-ink-faint">
+                Confira a grafia ou busque pelo telefone. Sem paciente, a venda fica como <b>avulsa</b>.
               </li>
-            ))
-          )}
-        </ul>
+            ) : (
+              results.map((p, idx) => (
+                <li key={p.id} role="option" aria-selected={idx === active}>
+                  <button
+                    type="button"
+                    // onMouseDown (e não onClick) roda ANTES do blur do input
+                    // fechar a lista — senão o clique se perde.
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pick(p.id);
+                    }}
+                    onMouseEnter={() => setActive(idx)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left ${idx === active ? "bg-surface-soft" : ""}`}
+                  >
+                    <PatientAvatar name={p.name} size={26} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] text-ink">{highlight(p.name, query)}</span>
+                      {p.phone && <span className="block text-[12px] text-ink-faint">{p.phone}</span>}
+                    </span>
+                    {warnNoCpf && !p.hasCpf && <span className="text-[12px] text-warning">sem CPF</span>}
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
       )}
     </div>
   );
