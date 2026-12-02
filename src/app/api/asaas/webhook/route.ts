@@ -13,6 +13,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { Sale } from "@/models/Sale";
 import { Payment } from "@/models/Payment";
+import { Patient } from "@/models/Patient";
+import { Reminder } from "@/models/Reminder";
+
+const BILLING_LABELS: Record<string, string> = {
+  PIX: "Pix",
+  BOLETO: "Boleto",
+  CREDIT_CARD: "Cartão",
+  DEBIT_CARD: "Cartão de débito",
+};
+const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 const PAID_EVENTS = ["PAYMENT_RECEIVED", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED_IN_CASH"];
 
@@ -37,16 +47,44 @@ export async function POST(req: NextRequest) {
     // O boleto pode ser de uma VENDA (tela Vendas) ou de uma PARCELA da
     // ficha do paciente (carnê) — atualiza o que achar. Só mexe no que
     // está em aberto: não "ressuscita" nada cancelado.
-    await Promise.all([
-      Sale.updateOne(
+    // findOneAndUpdate devolve o documento SÓ se ele estava em aberto —
+    // assim o aviso de "pagamento recebido" sai uma vez só, mesmo que o
+    // Asaas mande "confirmada" e depois "recebida" pra mesma cobrança.
+    const [sale, installment] = await Promise.all([
+      Sale.findOneAndUpdate(
         { "boleto.asaasId": asaasId, status: "pendente" },
         { status: "pago", "boleto.paidAt": paidAt, ...net }
       ),
-      Payment.updateOne(
+      Payment.findOneAndUpdate(
         { "boleto.asaasId": asaasId, status: { $in: ["pendente", "atrasado"] } },
         { status: "pago", paidDate: paidAt, "boleto.paidAt": paidAt, ...net }
       ),
     ]);
+
+    const paid = sale ?? installment;
+    if (paid) {
+      // Aviso no sininho de toda a equipe (+ notificação na tela).
+      // Falha aqui não pode derrubar a resposta pro Asaas.
+      try {
+        const patient = paid.patient ? await Patient.findById(paid.patient).select("name").lean() : null;
+        const who = patient?.name ?? "Cliente avulso";
+        const value = typeof payment.value === "number" ? payment.value : sale ? sale.total : installment!.amount;
+        const how = BILLING_LABELS[payment.billingType] ?? "Boleto";
+        const now = new Date();
+        await Reminder.create({
+          kind: "payment",
+          title: `${who} pagou ${brl(value)} · ${how}`,
+          dueAt: now,
+          notifyAt: now,
+          notifyBefore: 0,
+          audience: "all",
+          repeat: "none",
+          createdBy: paid.createdBy,
+        });
+      } catch (err) {
+        console.error("Aviso de pagamento não criado", err);
+      }
+    }
   }
 
   // Sempre 200 pro que não interessa: se o Asaas recebe erro várias

@@ -6,10 +6,15 @@ import { Schema, model, models, Model, Types } from "mongoose";
 
 export type ReminderAudience = "me" | "all" | "user";
 export type ReminderRepeat = "none" | "daily" | "weekly" | "monthly";
+// "task" = lembrete normal criado pela equipe. "payment" = aviso automático
+// de PAGAMENTO RECEBIDO (criado pelo webhook do Asaas quando um boleto/Pix
+// é pago) — aparece no mesmo sininho, em verde, com o botão "Ok, visto".
+export type ReminderKind = "task" | "payment";
 
 export interface IReminder {
   _id: Types.ObjectId;
   title: string;
+  kind: ReminderKind;
   dueAt: Date; // quando é o compromisso
   notifyBefore: number; // minutos de antecedência do aviso (0 = na hora)
   notifyAt: Date; // dueAt - notifyBefore (guardado pra consultar rápido)
@@ -28,6 +33,7 @@ export interface IReminder {
 const ReminderSchema = new Schema<IReminder>(
   {
     title: { type: String, required: true, trim: true, maxlength: 200 },
+    kind: { type: String, enum: ["task", "payment"], default: "task" },
     dueAt: { type: Date, required: true },
     notifyBefore: { type: Number, default: 0, min: 0 },
     notifyAt: { type: Date, required: true },

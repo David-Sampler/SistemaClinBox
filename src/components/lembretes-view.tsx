@@ -11,6 +11,7 @@ import { useReminders } from "@/components/reminders";
 type Reminder = {
   _id: string;
   title: string;
+  kind?: "task" | "payment";
   dueAt: string;
   notifyBefore: number;
   audience: "me" | "all" | "user";
@@ -159,14 +160,21 @@ export function LembretesView({ userId, isAdmin, team }: { userId: string; isAdm
     view === "done"
       ? [{ key: "done", title: "Concluídos", tone: "text-ink-muted", items: list }]
       : [
-          { key: "late", title: "Atrasados", tone: "text-danger", items: list.filter((r) => new Date(r.dueAt) < now) },
-          {
-            key: "today",
-            title: "Hoje",
-            tone: "text-warning",
-            items: list.filter((r) => new Date(r.dueAt) >= now && new Date(r.dueAt) <= endToday),
-          },
-          { key: "next", title: "Próximos dias", tone: "text-ink-muted", items: list.filter((r) => new Date(r.dueAt) > endToday) },
+          // Avisos automáticos de pagamento recebido (Asaas) ficam no topo.
+          { key: "paid", title: "💰 Pagamentos recebidos", tone: "text-success", items: list.filter((r) => r.kind === "payment") },
+          ...(() => {
+            const tasks = list.filter((r) => r.kind !== "payment");
+            return [
+              { key: "late", title: "Atrasados", tone: "text-danger", items: tasks.filter((r) => new Date(r.dueAt) < now) },
+              {
+                key: "today",
+                title: "Hoje",
+                tone: "text-warning",
+                items: tasks.filter((r) => new Date(r.dueAt) >= now && new Date(r.dueAt) <= endToday),
+              },
+              { key: "next", title: "Próximos dias", tone: "text-ink-muted", items: tasks.filter((r) => new Date(r.dueAt) > endToday) },
+            ];
+          })(),
         ].filter((s) => s.items.length > 0);
 
   const audienceLabel = (r: Reminder) =>
@@ -222,10 +230,16 @@ export function LembretesView({ userId, isAdmin, team }: { userId: string; isAdm
                       <div className="min-w-[200px] flex-1">
                         <p className={`text-[15px] font-medium ${r.done ? "text-ink-muted line-through" : "text-ink"}`}>{r.title}</p>
                         <p className="mt-0.5 text-sm text-ink-muted">
-                          {r.done && r.doneAt ? `Feito em ${new Date(r.doneAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : whenLabel(r)}
+                          {r.done && r.doneAt
+                            ? `${r.kind === "payment" ? "Visto" : "Feito"} em ${new Date(r.doneAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}`
+                            : r.kind === "payment"
+                              ? `Recebido em ${new Date(r.dueAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}`
+                              : whenLabel(r)}
                         </p>
                       </div>
-                      <span className="rounded-full bg-surface-soft px-2.5 py-1 text-[13px] text-ink-muted">{audienceLabel(r)}</span>
+                      {r.kind !== "payment" && (
+                        <span className="rounded-full bg-surface-soft px-2.5 py-1 text-[13px] text-ink-muted">{audienceLabel(r)}</span>
+                      )}
                       {r.repeat !== "none" && <span className="text-[13px] text-ink-faint">{REPEAT_LABELS[r.repeat]}</span>}
                       {canDelete && (
                         <button

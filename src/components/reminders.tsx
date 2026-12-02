@@ -11,9 +11,17 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Bell, BellRing, Check, Clock3 } from "lucide-react";
+import { Bell, BellRing, Check, Clock3, X } from "lucide-react";
 
-export type DueReminder = { _id: string; title: string; dueAt: string; notifyAt: string; audience: string; repeat: string };
+export type DueReminder = {
+  _id: string;
+  title: string;
+  kind?: "task" | "payment"; // "payment" = aviso automático de pagamento recebido (Asaas)
+  dueAt: string;
+  notifyAt: string;
+  audience: string;
+  repeat: string;
+};
 
 type Ctx = {
   items: DueReminder[];
@@ -44,6 +52,9 @@ function saveFired(set: Set<string>) {
 
 export function RemindersProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<DueReminder[]>([]);
+  // Pagamentos que acabaram de chegar — mostrados num aviso verde no
+  // canto da tela (funciona mesmo sem permissão de notificação).
+  const [toasts, setToasts] = useState<DueReminder[]>([]);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const router = useRouter();
 
@@ -54,26 +65,38 @@ export function RemindersProvider({ children }: { children: React.ReactNode }) {
     const list: DueReminder[] = data.reminders ?? [];
     setItems(list);
 
-    // Notificação do navegador pros avisos novos (se a pessoa permitiu).
-    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-      const fired = firedSet();
-      for (const r of list) {
-        const key = `${r._id}:${r.notifyAt}`;
-        if (fired.has(key)) continue;
-        fired.add(key);
-        const when = new Date(r.dueAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
-        try {
-          const n = new Notification(r.title, { body: `Lembrete · ${when}`, icon: "/icons/192", tag: key });
-          n.onclick = () => {
-            window.focus();
-            router.push("/lembretes");
-          };
-        } catch {
-          /* alguns celulares só notificam via service worker — o sininho continua avisando */
-        }
+    // Avisos novos: notificação do navegador (se a pessoa permitiu) e,
+    // pra pagamento recebido, também o aviso verde dentro do sistema.
+    const fired = firedSet();
+    const canNotify = typeof Notification !== "undefined" && Notification.permission === "granted";
+    const fresh: DueReminder[] = [];
+    for (const r of list) {
+      const key = `${r._id}:${r.notifyAt}`;
+      if (fired.has(key)) continue;
+      // Lembrete comum só conta como "avisado" se deu pra notificar —
+      // senão avisa quando a pessoa ligar as notificações.
+      if (r.kind !== "payment" && !canNotify) continue;
+      fired.add(key);
+      if (r.kind === "payment") fresh.push(r);
+      if (!canNotify) continue;
+      const payment = r.kind === "payment";
+      const when = new Date(r.dueAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+      try {
+        const n = new Notification(payment ? "💰 Pagamento recebido" : r.title, {
+          body: payment ? r.title : `Lembrete · ${when}`,
+          icon: "/icons/192",
+          tag: key,
+        });
+        n.onclick = () => {
+          window.focus();
+          router.push(payment ? "/financeiro?tab=lancamentos" : "/lembretes");
+        };
+      } catch {
+        /* alguns celulares só notificam via service worker — o sininho continua avisando */
       }
-      saveFired(fired);
     }
+    saveFired(fired);
+    if (fresh.length) setToasts((prev) => [...prev, ...fresh]);
   }, [router]);
 
   useEffect(() => {
@@ -115,7 +138,38 @@ export function RemindersProvider({ children }: { children: React.ReactNode }) {
     [refresh]
   );
 
-  return <RemindersContext.Provider value={{ items, refresh, markDone, snooze }}>{children}</RemindersContext.Provider>;
+  return (
+    <RemindersContext.Provider value={{ items, refresh, markDone, snooze }}>
+      {children}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-24 right-4 z-[60] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2 lg:bottom-6" role="status" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t._id} className="flex items-start gap-3 rounded-2xl border border-success/30 bg-surface p-4 shadow-2xl">
+              <span className="text-2xl leading-none">💰</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[15px] font-semibold text-success">Pagamento recebido</p>
+                <p className="mt-0.5 text-[15px] text-ink">{t.title}</p>
+                <Link
+                  href="/financeiro?tab=lancamentos"
+                  onClick={() => setToasts((prev) => prev.filter((x) => x._id !== t._id))}
+                  className="mt-1.5 inline-block text-sm text-blue hover:underline"
+                >
+                  Ver no Financeiro →
+                </Link>
+              </div>
+              <button
+                onClick={() => setToasts((prev) => prev.filter((x) => x._id !== t._id))}
+                aria-label="Fechar aviso"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-faint hover:bg-surface-soft"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </RemindersContext.Provider>
+  );
 }
 
 export function useReminders() {
@@ -141,7 +195,7 @@ export function ReminderPanel({ onClose, className = "" }: { onClose: () => void
   return (
     <div className={`z-50 rounded-2xl border border-line bg-surface p-4 shadow-2xl ${className}`}>
       <div className="mb-3 flex items-center justify-between">
-        <p className="font-semibold text-ink">Lembretes</p>
+        <p className="font-semibold text-ink">Avisos</p>
         <Link href="/lembretes" onClick={onClose} className="text-sm text-blue hover:underline">
           Ver todos →
         </Link>
@@ -170,6 +224,22 @@ export function ReminderPanel({ onClose, className = "" }: { onClose: () => void
       ) : (
         <ul className="max-h-[60vh] space-y-2 overflow-y-auto">
           {items.map((r) => {
+            if (r.kind === "payment") {
+              return (
+                <li key={r._id} className="rounded-xl bg-success-soft p-3">
+                  <p className="text-[13px] font-semibold text-success">💰 Pagamento recebido · {fmt(r.dueAt)}</p>
+                  <p className="mt-0.5 text-[15px] font-medium text-ink">{r.title}</p>
+                  <div className="mt-2.5 flex gap-2">
+                    <button onClick={() => markDone(r._id)} className="btn-primary !h-9 !px-3 !text-[13px]">
+                      <Check size={14} /> Ok, visto
+                    </button>
+                    <Link href="/financeiro?tab=lancamentos" onClick={onClose} className="btn-secondary !h-9 !px-3 !text-[13px]">
+                      Ver no Financeiro
+                    </Link>
+                  </div>
+                </li>
+              );
+            }
             const late = new Date(r.dueAt) < new Date();
             return (
               <li key={r._id} className={`rounded-xl bg-surface-soft p-3 ${late ? "ring-1 ring-danger/30" : ""}`}>
