@@ -1,4 +1,5 @@
-// Página de DETALHE de um paciente: cabeçalho com resumo e atalhos,
+// Página de DETALHE de um paciente (Modelo A "cabeçalho compacto"):
+// cabeçalho com resumo, selos e atalhos,
 // indicadores rápidos (próxima consulta, financeiro) e abas de
 // prontuário/odontograma/documentos/financeiro/dados. Busca os dados
 // iniciais no servidor e delega a parte interativa (abas) para um client
@@ -24,10 +25,8 @@ import {
   Wallet,
   CircleCheck,
   MapPin,
-  IdCard,
+  MoreHorizontal,
   ShieldPlus,
-  Stethoscope,
-  Info,
 } from "lucide-react";
 import { hasAnamnesisData } from "@/lib/anamnesis";
 import { connectDB } from "@/lib/db";
@@ -132,8 +131,8 @@ export default async function PatientDetailPage({ params }: Props) {
     (!lastAppointment || lastVisitDate.getTime() === new Date(lastClinicalRecord.date).getTime())
   );
   const lastVisitDentistName = lastVisitFromRecord
-    ? ((lastClinicalRecord?.dentist as any)?.name as string | undefined)
-    : ((lastAppointment?.dentist as any)?.name as string | undefined);
+    ? (lastClinicalRecord?.dentist as unknown as { name?: string } | undefined)?.name
+    : (lastAppointment?.dentist as unknown as { name?: string } | undefined)?.name;
 
   const age = patient.birthDate ? calculateAge(new Date(patient.birthDate)) : null;
 
@@ -160,8 +159,7 @@ export default async function PatientDetailPage({ params }: Props) {
   ].filter((v): v is string => Boolean(v));
 
   const addressLine = formatAddress(patient.address);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const nextDentistName = (nextAppointment?.dentist as any)?.name as string | undefined;
+  const nextDentistName = (nextAppointment?.dentist as unknown as { name?: string } | undefined)?.name;
 
   // O "#patient-tabs" no final faz o navegador rolar até as abas — sem
   // isso, clicar em "Editar dados" trocava a aba certinho por baixo dos
@@ -173,165 +171,155 @@ export default async function PatientDetailPage({ params }: Props) {
   const anamneseHref = `/pacientes/${id}?tab=anamnese#patient-tabs`;
   const anamnesisDone = hasAnamnesisData(mh);
 
+  const genderLabel = patient.gender ? genderLabels[patient.gender] ?? patient.gender : null;
+  const hasCpf = (patient.cpf ?? "").replace(/\D/g, "").length === 11;
+  const allergies = patient.medicalHistory?.allergies?.trim();
+  const pill = "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] font-medium";
+
   return (
-    <div className="space-y-6">
-      <div className="print:hidden flex flex-wrap items-center justify-between gap-3">
-        <Link
-          href="/pacientes"
-          className="inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink transition-colors"
-        >
-          <ArrowLeft size={15} /> Pacientes
-        </Link>
+    <div className="space-y-4">
+      {/* MODELO A ("Cabeçalho compacto"), escolhido em 02/12/2026: uma faixa
+          com quem é a paciente (selos de idade, CPF, anamnese e alertas de
+          saúde) e só 3 botões à vista — o resto fica no menu "⋯". Embaixo,
+          uma faixa fina com os 4 números e, depois, as abas. */}
+      <Link
+        href="/pacientes"
+        className="print:hidden inline-flex items-center gap-1.5 text-[15px] text-ink-muted hover:text-ink transition-colors"
+      >
+        <ArrowLeft size={16} /> Pacientes
+      </Link>
 
-        {/* No celular: "Editar dados" em destaque numa linha só, e os outros
-            4 botões numa grade 2×2 alinhada (antes se embolavam em linhas
-            de tamanhos diferentes). No computador volta a ser uma linha. */}
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
-          <PrintPageButton />
-          <Link href="/agenda" className="btn-secondary">
-            <CalendarPlus size={15} /> Nova consulta
-          </Link>
-          <Link href="/vendas" className="btn-secondary">
-            <ShoppingCart size={15} /> Registrar venda
-          </Link>
-          <Link href={editHref} className="btn-primary col-span-2 order-first sm:order-none">
-            <Pencil size={15} /> Editar dados
-          </Link>
-          <DeactivatePatientButton patientId={id} patientName={patient.name} />
-        </div>
-      </div>
-
-      {healthAlerts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 print:break-inside-avoid bg-warning-soft border border-warning/20 rounded-xl px-4 py-3">
-          <AlertTriangle size={16} className="text-warning shrink-0" />
-          {healthAlerts.map((label) => (
-            <span key={label} className="text-xs font-medium px-2 py-0.5 rounded-full bg-surface text-warning">
-              {label}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* Identidade, dados gerais e anamnese lado a lado — cada cartão com
-          seu próprio atalho de edição, igual a prontuários eletrônicos de
-          mercado (a foto/contato nunca fica longe do lápis de editar). */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="fade-up print:break-inside-avoid bg-surface rounded-2xl shadow-sm shadow-ink/[0.02] p-5 flex flex-col items-center text-center gap-4">
-          <Link
-            href={editHref}
-            className="print:hidden self-end -mt-3 -mr-3 -mb-4 text-ink-faint hover:text-blue transition-colors"
-            aria-label="Editar dados"
-          >
-            <Pencil size={14} />
-          </Link>
-
-          <PatientAvatar name={patient.name} size={76} className="text-xl" />
-
-          {/* Nome + contato ficam juntos, sem espaço extra entre eles —
-              são a mesma "unidade de informação" (quem é, como falar com
-              essa pessoa) — só o resto da ficha ganha respiro maior. */}
-          <div className="space-y-0.5">
-            <h1 className="font-display text-lg font-semibold text-ink leading-tight">{patient.name}</h1>
-            <p className="inline-flex items-center gap-1.5 text-sm text-ink-muted">
-              {patient.phone}
-              <WhatsAppLink phone={patient.phone} size={13} />
-            </p>
-            {patient.email && <p className="text-sm text-ink-muted truncate max-w-full">{patient.email}</p>}
+      <section className="fade-up print:break-inside-avoid rounded-2xl border border-line bg-surface p-5 sm:p-6">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-4 sm:gap-5">
+            <PatientAvatar name={patient.name} size={76} className="shrink-0 text-2xl" />
+            <div className="min-w-0">
+              <h1 className="font-display text-[22px] font-bold leading-tight text-ink sm:text-[24px]">{patient.name}</h1>
+              {patient.email && <p className="mt-0.5 truncate text-sm text-ink-muted">{patient.email}</p>}
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                {age !== null && (
+                  <span
+                    className={`${pill} border-line bg-surface-soft text-ink-muted`}
+                    title={patient.birthDate ? `Nasceu em ${new Date(patient.birthDate).toLocaleDateString("pt-BR")}` : undefined}
+                  >
+                    {age} anos
+                  </span>
+                )}
+                {genderLabel && <span className={`${pill} border-line bg-surface-soft text-ink-muted`}>{genderLabel}</span>}
+                {patient.healthInsurance && (
+                  <span className={`${pill} border-blue/30 bg-blue-soft text-blue-strong`}>{patient.healthInsurance}</span>
+                )}
+                {hasCpf ? (
+                  <span className={`${pill} border-success/30 bg-success-soft text-success`}>
+                    <CircleCheck size={14} /> CPF {patient.cpf}
+                  </span>
+                ) : (
+                  <Link href={editHref} className={`${pill} border-warning/30 bg-warning-soft text-warning print:hidden`}>
+                    <AlertTriangle size={14} /> Sem CPF
+                  </Link>
+                )}
+                {!anamnesisDone && (
+                  <Link href={anamneseHref} className={`${pill} border-warning/30 bg-warning-soft text-warning print:hidden`}>
+                    <AlertTriangle size={14} /> Sem anamnese
+                  </Link>
+                )}
+                {/* Alertas de saúde da anamnese — o dentista vê antes de tratar. */}
+                {allergies && (
+                  <span className={`${pill} border-danger/30 bg-danger-soft text-danger`}>
+                    <AlertTriangle size={14} /> Alergia: {allergies.length > 40 ? `${allergies.slice(0, 40)}…` : allergies}
+                  </span>
+                )}
+                {healthAlerts.map((label) => (
+                  <span key={label} className={`${pill} border-warning/30 bg-warning-soft text-warning`}>
+                    <AlertTriangle size={14} /> {label}
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            {age !== null && (
-              <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-neutral-soft text-ink-muted">{age} anos</span>
+          <div className="print:hidden flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end">
+            {patient.phone && (
+              <WhatsAppLink
+                phone={patient.phone}
+                label={patient.phone}
+                className="!h-11 !rounded-xl !border !border-line !bg-surface-soft !px-4 !text-[15px] !font-medium !text-success hover:!bg-success-soft"
+              />
             )}
-            {patient.gender && (
-              <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-neutral-soft text-ink-muted">
-                {genderLabels[patient.gender] ?? patient.gender}
-              </span>
-            )}
-            {patient.healthInsurance && (
-              <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-blue-soft text-blue-strong">
-                {patient.healthInsurance}
-              </span>
-            )}
+            <Link href="/vendas" className="btn-secondary !h-11 !px-4 !text-[15px]">
+              <ShoppingCart size={16} /> Venda
+            </Link>
+            <Link href="/agenda" className="btn-primary !h-11 !px-5 !text-[15px] !font-bold">
+              <CalendarPlus size={16} /> Nova consulta
+            </Link>
+            {/* Menu "⋯" sem JavaScript: editar, imprimir e desativar. */}
+            <details className="group relative">
+              <summary
+                className="btn-secondary !h-11 !w-11 !px-0 cursor-pointer list-none [&::-webkit-details-marker]:hidden"
+                aria-label="Mais ações"
+                title="Mais ações"
+              >
+                <MoreHorizontal size={18} />
+              </summary>
+              <div className="absolute right-0 z-30 mt-2 flex w-56 flex-col gap-1.5 rounded-xl border border-line bg-surface p-2 shadow-2xl [&>button]:w-full [&>button]:justify-start [&>a]:w-full [&>a]:justify-start">
+                <Link href={editHref} className="btn-secondary">
+                  <Pencil size={15} /> Editar dados
+                </Link>
+                <PrintPageButton />
+                <DeactivatePatientButton patientId={id} patientName={patient.name} />
+              </div>
+            </details>
           </div>
         </div>
 
-        <InfoCard icon={IdCard} title="Informações gerais" editHref={editHref}>
-          <InfoItem label="CPF" value={patient.cpf} />
+        {/* Só na impressão: os dados cadastrais que na tela ficam na aba "Dados". */}
+        <div className="mt-5 hidden grid-cols-2 gap-3 border-t border-line pt-4 print:grid">
+          <InfoItem label="Telefone" value={patient.phone} />
           <InfoItem
             label="Nascimento"
             value={patient.birthDate ? new Date(patient.birthDate).toLocaleDateString("pt-BR") : undefined}
           />
           <InfoItem label="Endereço" value={addressLine ?? undefined} icon={MapPin} />
-          {patient.emergencyContact?.phone ? (
-            <InfoItem
-              label={`Emergência: ${patient.emergencyContact.name || "contato"}`}
-              value={patient.emergencyContact.phone}
-              icon={ShieldPlus}
-              action={<WhatsAppLink phone={patient.emergencyContact.phone} size={13} />}
-            />
-          ) : (
-            <InfoItem label="Contato de emergência" icon={ShieldPlus} />
-          )}
-        </InfoCard>
+          <InfoItem
+            label={`Emergência${patient.emergencyContact?.name ? `: ${patient.emergencyContact.name}` : ""}`}
+            value={patient.emergencyContact?.phone}
+            icon={ShieldPlus}
+          />
+        </div>
+      </section>
 
-        <InfoCard icon={Stethoscope} title="Anamnese" editHref={anamneseHref}>
-          {anamnesisDone ? (
-            <>
-              <InfoItem label="Alergias" value={patient.medicalHistory?.allergies} />
-              <InfoItem label="Medicamentos em uso" value={patient.medicalHistory?.medications} />
-              <InfoItem label="Outras condições" value={patient.medicalHistory?.conditions} />
-              <InfoItem label="Observações" value={patient.medicalHistory?.notes} />
-            </>
-          ) : (
-            <>
-              <Link
-                href={anamneseHref}
-                className="print:hidden inline-flex items-center gap-1.5 text-sm text-blue-strong hover:underline"
-              >
-                <Info size={14} />
-                Nenhuma anamnese feita
-              </Link>
-              {/* Na impressão o link não serve de nada — mostra como texto simples. */}
-              <p className="hidden print:block text-sm text-ink-muted">Nenhuma anamnese feita.</p>
-            </>
-          )}
-        </InfoCard>
-      </div>
-
-      {/* Indicadores rápidos: o que qualquer sistema clínico de verdade mostra
-          logo de cara — tem consulta marcada? quando foi a última vez? tem
-          pendência financeira? */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Os 4 números numa faixa só: consulta marcada? última visita?
+          pendência financeira? quanto já pagou? */}
+      <section className="fade-up print:break-inside-avoid grid grid-cols-2 overflow-hidden rounded-2xl border border-line bg-surface lg:grid-cols-4">
         <StatCard
           icon={CalendarClock}
           label="Próxima consulta"
           value={
             nextAppointment
               ? new Date(nextAppointment.start).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })
-              : "—"
+              : "Nenhuma"
           }
           detail={
             nextAppointment
               ? `${new Date(nextAppointment.start).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${nextDentistName ?? "—"}`
-              : "Nenhuma agendada"
+              : undefined
           }
+          action={nextAppointment ? undefined : { href: "/agenda", label: "agendar" }}
         />
         <StatCard
           icon={History}
           label="Última visita"
           value={lastVisitDate ? lastVisitDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }) : "—"}
-          detail={lastVisitDate ? lastVisitDentistName ?? "—" : "Sem histórico"}
+          detail={lastVisitDate ? lastVisitDentistName ?? undefined : "Sem histórico"}
         />
         <StatCard
-          icon={Wallet}
-          label="Pendências"
-          value={pendingCount > 0 ? currency(pendingTotal) : "R$ 0,00"}
-          detail={pendingCount > 0 ? `${pendingCount} cobrança${pendingCount > 1 ? "s" : ""}` : "Em dia"}
+          icon={pendingCount > 0 ? Wallet : CircleCheck}
+          label={pendingCount > 0 ? `${pendingCount} cobrança${pendingCount > 1 ? "s" : ""} pendente${pendingCount > 1 ? "s" : ""}` : "Nada pendente"}
+          value={pendingCount > 0 ? currency(pendingTotal) : "Em dia"}
           tone={pendingCount > 0 ? "warning" : "success"}
         />
-        <StatCard icon={CircleCheck} label="Total pago" value={currency(paidTotal)} detail="Histórico completo" tone="success" />
-      </div>
+        <StatCard icon={Wallet} label="Total pago" value={currency(paidTotal)} />
+      </section>
 
       <div id="patient-tabs" />
       <PatientTabs
@@ -361,60 +349,41 @@ function StatCard({
   value,
   detail,
   tone,
+  action,
 }: {
   icon: React.ElementType;
   label: string;
   value: string;
-  detail: string;
+  detail?: string;
   tone?: "warning" | "success";
+  action?: { href: string; label: string };
 }) {
   const toneClass =
     tone === "warning" ? "bg-warning-soft text-warning" : tone === "success" ? "bg-success-soft text-success" : "bg-blue-soft text-blue";
-  // Uma "pendência" de verdade (tone warning) ganha uma borda colorida à
-  // esquerda — o mesmo recurso usado nos blocos da Agenda pra sinalizar
-  // estado sem precisar ler o texto inteiro. As outras (em dia/histórico)
-  // não precisam chamar atenção, então ficam neutras.
-  const accentBorder = tone === "warning" ? "border-l-4 border-l-warning" : "";
   return (
-    // print:break-inside-avoid: sem isso, a impressão podia cortar o
-    // cartão ao meio bem na quebra de página (o ícone ficava numa
-    // página e o valor/rótulo pulava sozinho pra próxima).
-    <div className={`fade-up print:break-inside-avoid bg-surface rounded-xl ${accentBorder} shadow-sm shadow-ink/[0.02] p-4`}>
-      <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${toneClass} mb-2.5`}>
-        <Icon size={16} />
+    // Faixa única: cada número separado só por uma linha fina (as bordas
+    // de cima/esquerda somem na primeira linha/coluna via -m-px do grid).
+    <div className="-ml-px -mt-px flex items-center gap-3.5 border-l border-t border-line p-4 sm:p-5">
+      <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${toneClass}`}>
+        <Icon size={19} />
       </div>
-      <p className="font-display text-lg font-semibold text-ink tabular leading-tight">{value}</p>
-      <p className="text-xs text-ink-muted mt-0.5">{label}</p>
-      <p className="text-xs text-ink-faint mt-1.5 truncate">{detail}</p>
-    </div>
-  );
-}
-
-function InfoCard({
-  icon: Icon,
-  title,
-  editHref,
-  children,
-}: {
-  icon: React.ElementType;
-  title: string;
-  editHref?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="fade-up print:break-inside-avoid bg-surface rounded-2xl shadow-sm shadow-ink/[0.02] p-5">
-      <div className="flex items-center justify-between mb-3.5">
-        <div className="flex items-center gap-2">
-          <Icon size={15} className="text-ink-faint" />
-          <h2 className="text-sm font-semibold text-ink">{title}</h2>
-        </div>
-        {editHref && (
-          <Link href={editHref} className="print:hidden text-ink-faint hover:text-blue transition-colors" aria-label={`Editar ${title}`}>
-            <Pencil size={14} />
-          </Link>
-        )}
+      <div className="min-w-0">
+        <p className={`font-display text-[19px] font-bold leading-tight tabular ${tone === "warning" ? "text-warning" : "text-ink"}`}>
+          {value}
+        </p>
+        <p className="mt-0.5 truncate text-[13px] text-ink-muted">
+          {label}
+          {detail && ` · ${detail}`}
+          {action && (
+            <>
+              {" · "}
+              <Link href={action.href} className="print:hidden font-medium text-blue hover:underline">
+                {action.label}
+              </Link>
+            </>
+          )}
+        </p>
       </div>
-      <div className="space-y-3">{children}</div>
     </div>
   );
 }
