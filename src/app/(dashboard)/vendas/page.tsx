@@ -20,7 +20,7 @@ export default async function VendasPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-semibold text-ink">Nova venda</h1>
-          <p className="text-ink-muted">Digite o serviço ou produto — ele entra direto na comanda</p>
+          <p className="text-ink-muted">Escolha o paciente, adicione os itens e finalize no caixa ao lado</p>
         </div>
         {/* Histórico e totais ficam no Financeiro (só pra quem tem acesso). */}
         {canFinance && (

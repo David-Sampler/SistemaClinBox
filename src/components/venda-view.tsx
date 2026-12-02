@@ -1,15 +1,15 @@
-// Tela de VENDAS no formato COMANDA: em vez de um catálogo de cartões,
-// a pessoa digita o serviço/produto e ele entra direto na lista de itens
-// (↑↓ + Enter, ou os "mais usados"). Três passos — paciente, itens,
-// pagamento — com o resumo e o botão de finalizar fixos ao lado. Embaixo
-// fica o painel/histórico de vendas do período.
+// Tela de VENDAS no formato "CAIXA" (Modelo A): à esquerda o paciente e
+// a lista de itens — digita o serviço/produto e ele entra direto (↑↓ +
+// Enter), ou usa os "mais usados", ou o VALOR AVULSO (descrição + valor,
+// sem cadastro). À direita, fixo, o caixa: botões grandes de pagamento,
+// desconto, total e Finalizar.
 "use client";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Ban, Banknote, CalendarClock, CreditCard, ExternalLink, FileText, QrCode, ShieldCheck, Split, UserRound, X, Minus, Plus, Search, ShoppingBag, Trash2, Stethoscope, Package, Wallet } from "lucide-react";
+import { AlertTriangle, Ban, Banknote, CalendarClock, CreditCard, ExternalLink, FileText, QrCode, ShieldCheck, Split, UserRound, X, Minus, Plus, PencilLine, Search, ShoppingBag, Trash2, Stethoscope, Undo2, Package, Wallet } from "lucide-react";
 import { PatientAvatar } from "@/components/patient-avatar";
 import { Modal } from "@/components/modal";
 // Tipo só — não importa nada em tempo de execução (o arquivo de origem usa
@@ -42,6 +42,7 @@ type CartLine = {
   quantity: number;
   maxStock?: number;
   needsPrice?: boolean; // true = veio do catálogo sem preço, precisa ser preenchido antes de finalizar
+  custom?: boolean; // true = VALOR AVULSO (digitado na hora, sem cadastro no catálogo)
 };
 
 
@@ -86,11 +87,6 @@ const methodIcons: Record<string, typeof Wallet> = {
 
 // Busca sem acento e sem maiúscula ("joao" acha "João").
 const normalize = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-
-const flowLabels: Record<"entrada" | "saida", string> = {
-  entrada: "Entrada",
-  saida: "Saída",
-};
 
 const saleStatusStyles: Record<RevenueEntry["status"], string> = {
   pago: "bg-success-soft text-success",
@@ -154,6 +150,10 @@ export function VendaView({ patients }: { patients: PatientOption[] }) {
   const [discountInput, setDiscountInput] = useState("");
   const [cashReceived, setCashReceived] = useState("");
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  // VALOR AVULSO: faixa pra cobrar algo sem cadastro (descrição + valor).
+  const [showAvulso, setShowAvulso] = useState(false);
+  const [avulsoName, setAvulsoName] = useState("");
+  const [avulsoValue, setAvulsoValue] = useState("");
 
   useEffect(() => {
     loadCatalog();
@@ -316,6 +316,22 @@ export function VendaView({ patients }: { patients: PatientOption[] }) {
     });
   }
 
+  // Entra na comanda como "serviço" sem ref (a API e o modelo aceitam
+  // item sem cadastro). Cada avulso é uma linha própria, mesmo com o
+  // mesmo nome — são cobranças diferentes.
+  function addAvulso() {
+    const name = avulsoName.trim();
+    const value = Math.round(parseMoney(avulsoValue) * 100) / 100;
+    if (!name || value <= 0) return;
+    setCart((prev) => [
+      ...prev,
+      { key: `avulso:${Date.now()}`, type: "service", ref: "", name, unitPrice: value, quantity: 1, custom: true },
+    ]);
+    setAvulsoName("");
+    setAvulsoValue("");
+    setShowAvulso(false);
+  }
+
   function updateUnitPrice(key: string, value: number) {
     setCart((prev) => prev.map((l) => (l.key === key ? { ...l, unitPrice: Math.max(0, value) } : l)));
   }
@@ -470,7 +486,7 @@ export function VendaView({ patients }: { patients: PatientOption[] }) {
       dueDate: form.get("dueDate") || undefined,
       items: cart.map((l) => ({
         type: l.type,
-        ref: l.ref,
+        ref: l.ref || undefined,
         name: l.name,
         unitPrice: l.unitPrice,
         quantity: l.quantity,
@@ -521,283 +537,377 @@ export function VendaView({ patients }: { patients: PatientOption[] }) {
 
   return (
     <div className="space-y-6">
-      {/* COMANDA — sem catálogo na tela: digita o serviço/produto e ele
-          entra direto na lista de itens (modelo "B" escolhido). Três
-          passos: paciente → itens → pagamento, com o resumo fixo ao lado. */}
-      <form onSubmit={handleCheckout} className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
-        <section className="bg-surface rounded-xl shadow-sm shadow-ink/[0.02] p-5 sm:p-6 space-y-7 min-w-0">
-          {/* 1 · PACIENTE */}
-          <div className="space-y-2">
-            <p className={stepLabel}>1 · Paciente</p>
-            <PatientPicker patients={patients} value={patientId} onChange={setPatientId} warnNoCpf={isBoletoEmission} />
+      {/* MODELO A ("Caixa"), escolhido em 01/12/2026: à esquerda o paciente
+          e a lista de itens (com VALOR AVULSO pra cobrar algo sem cadastro);
+          à direita o caixa — botões grandes de pagamento, total e Finalizar. */}
+      <form onSubmit={handleCheckout} className="space-y-4">
+        {/* Saída (despesa) é exceção: um botão discreto, e um aviso bem
+            visível enquanto estiver ligada. */}
+        {flow === "saida" ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning/40 bg-warning-soft px-5 py-3">
+            <p className="text-[15px] font-medium text-warning">Registrando uma SAÍDA (despesa da clínica), não uma venda.</p>
+            <button type="button" onClick={() => setFlow("entrada")} className="btn-secondary !h-10 !px-4 !text-sm">
+              Voltar pra venda normal
+            </button>
           </div>
+        ) : (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setFlow("saida")}
+              className="inline-flex h-10 items-center gap-2 rounded-full border border-line px-4 text-sm text-ink-muted hover:bg-surface-soft hover:text-ink"
+            >
+              <Undo2 size={15} /> Registrar saída
+            </button>
+          </div>
+        )}
 
-          {/* 2 · ITENS */}
-          <div className="space-y-3">
-            <p className={stepLabel}>2 · Itens</p>
-            <div className="relative">
-              <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" />
-              <input
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setHighlight(0);
-                  setSearchOpen(true);
-                }}
-                onFocus={() => setSearchOpen(true)}
-                onBlur={() => setSearchOpen(false)}
-                onKeyDown={(e) => {
-                  // Teclado de caixa: ↑↓ escolhe, Enter adiciona, Esc limpa.
-                  // Enter NUNCA finaliza a venda daqui (o campo está dentro do form).
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setHighlight((h) => Math.min(h + 1, searchResults.length - 1));
-                  } else if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setHighlight((h) => Math.max(h - 1, 0));
-                  } else if (e.key === "Enter") {
-                    e.preventDefault();
-                    const item = searchResults[highlight];
-                    if (item && !isOutOfStock(item)) pickItem(item);
-                  } else if (e.key === "Escape") {
-                    setSearch("");
-                  }
-                }}
-                placeholder={loading ? "Carregando serviços..." : "Digite o serviço ou produto pra adicionar…"}
-                aria-label="Adicionar serviço ou produto"
-                className="input !h-12 !pl-10 !pr-24 text-[15px]"
-              />
-              <span className="hidden sm:block absolute right-3 top-1/2 -translate-y-1/2 text-[12px] text-ink-faint border border-line rounded px-1.5 py-0.5">
-                ↑↓ Enter
-              </span>
-              {searchOpen && search.trim() && (
-                <ul className="absolute z-20 mt-1.5 w-full max-h-80 overflow-y-auto rounded-xl border border-line bg-surface shadow-lg p-1.5">
-                  {searchResults.length === 0 ? (
-                    <li className="px-3 py-2.5 text-sm text-ink-muted">
-                      Nada encontrado. Cadastre em <span className="font-medium text-ink">Serviços</span>.
-                    </li>
-                  ) : (
-                    searchResults.map((item, idx) => {
-                      const out = isOutOfStock(item);
-                      const Icon = item.type === "service" ? Stethoscope : Package;
-                      return (
-                        <li key={item.key}>
-                          <button
-                            type="button"
-                            disabled={out}
-                            // onMouseDown roda antes do blur do campo fechar a lista.
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              if (!out) pickItem(item);
-                            }}
-                            onMouseEnter={() => setHighlight(idx)}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left text-sm disabled:opacity-40 ${
-                              idx === highlight ? "bg-blue-soft" : ""
-                            }`}
-                          >
-                            <Icon size={15} className="text-ink-faint shrink-0" />
-                            <span className="flex-1 min-w-0">
-                              <span className="text-ink">{item.name}</span>
-                              <span className="text-ink-faint text-xs">
-                                {item.category ? ` · ${item.category}` : ""}
-                                {item.type === "product" ? ` · ${out ? "sem estoque" : `${item.stock} em estoque`}` : ""}
-                              </span>
-                            </span>
-                            {item.price ? (
-                              <span className="tabular text-ink">{currency(item.price)}</span>
-                            ) : (
-                              <span className="text-xs text-warning">valor na hora</span>
-                            )}
-                          </button>
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
+          <div className="min-w-0 space-y-4">
+            {/* PACIENTE */}
+            <section className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
+              <PatientPicker patients={patients} value={patientId} onChange={setPatientId} warnNoCpf={isBoletoEmission} />
+            </section>
+
+            {/* ITENS */}
+            <section className="overflow-visible rounded-2xl border border-line bg-surface">
+              <div className="space-y-3 p-4 sm:p-5">
+                <div className="relative">
+                  <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-faint" />
+                  <input
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setHighlight(0);
+                      setSearchOpen(true);
+                    }}
+                    onFocus={() => setSearchOpen(true)}
+                    onBlur={() => setSearchOpen(false)}
+                    onKeyDown={(e) => {
+                      // Teclado de caixa: ↑↓ escolhe, Enter adiciona, Esc limpa.
+                      // Enter NUNCA finaliza a venda daqui (o campo está dentro do form).
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setHighlight((h) => Math.min(h + 1, searchResults.length - 1));
+                      } else if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setHighlight((h) => Math.max(h - 1, 0));
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        const item = searchResults[highlight];
+                        if (item && !isOutOfStock(item)) pickItem(item);
+                      } else if (e.key === "Escape") {
+                        setSearch("");
+                      }
+                    }}
+                    placeholder={loading ? "Carregando serviços..." : "Digite o serviço ou produto pra adicionar…"}
+                    aria-label="Adicionar serviço ou produto"
+                    className="input !h-14 !pl-11 !pr-24 !text-[16px]"
+                  />
+                  <span className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-md border border-line px-2 py-0.5 text-[12px] text-ink-faint sm:block">
+                    ↑↓ Enter
+                  </span>
+                  {searchOpen && search.trim() && (
+                    <ul className="absolute z-20 mt-1.5 max-h-80 w-full overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-lg">
+                      {searchResults.length === 0 ? (
+                        <li className="px-3 py-2.5 text-sm text-ink-muted">
+                          Nada encontrado. Use o <span className="font-medium text-ink">Valor avulso</span> ou cadastre em{" "}
+                          <span className="font-medium text-ink">Serviços</span>.
                         </li>
-                      );
-                    })
+                      ) : (
+                        searchResults.map((item, idx) => {
+                          const out = isOutOfStock(item);
+                          const Icon = item.type === "service" ? Stethoscope : Package;
+                          return (
+                            <li key={item.key}>
+                              <button
+                                type="button"
+                                disabled={out}
+                                // onMouseDown roda antes do blur do campo fechar a lista.
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  if (!out) pickItem(item);
+                                }}
+                                onMouseEnter={() => setHighlight(idx)}
+                                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[15px] disabled:opacity-40 ${
+                                  idx === highlight ? "bg-blue-soft" : ""
+                                }`}
+                              >
+                                <Icon size={16} className="shrink-0 text-ink-faint" />
+                                <span className="min-w-0 flex-1">
+                                  <span className="text-ink">{item.name}</span>
+                                  <span className="text-[13px] text-ink-faint">
+                                    {item.category ? ` · ${item.category}` : ""}
+                                    {item.type === "product" ? ` · ${out ? "sem estoque" : `${item.stock} em estoque`}` : ""}
+                                  </span>
+                                </span>
+                                {item.price ? (
+                                  <span className="tabular text-ink">{currency(item.price)}</span>
+                                ) : (
+                                  <span className="text-[13px] text-warning">valor na hora</span>
+                                )}
+                              </button>
+                            </li>
+                          );
+                        })
+                      )}
+                    </ul>
                   )}
-                </ul>
-              )}
-            </div>
+                </div>
 
-            {topItems.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-ink-faint mr-1">Mais usados</span>
-                {topItems.map((item) => (
+                <div className="flex flex-wrap items-center gap-2">
+                  {topItems.length > 0 && <span className="mr-1 text-sm text-ink-faint">Mais usados</span>}
+                  {topItems.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => addToCart(item)}
+                      disabled={isOutOfStock(item)}
+                      className="h-9 rounded-full border border-line px-3.5 text-sm text-ink hover:bg-surface-soft disabled:opacity-40"
+                    >
+                      + {item.name}
+                    </button>
+                  ))}
                   <button
-                    key={item.key}
                     type="button"
-                    onClick={() => addToCart(item)}
-                    disabled={isOutOfStock(item)}
-                    className="h-8 px-3 rounded-full border border-line text-xs text-ink hover:bg-surface-soft disabled:opacity-40"
+                    onClick={() => setShowAvulso((v) => !v)}
+                    aria-expanded={showAvulso}
+                    className={`ml-auto inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-sm font-semibold ${
+                      showAvulso ? "border-blue bg-blue-soft text-blue-strong" : "border-blue text-blue hover:bg-blue-soft"
+                    }`}
                   >
-                    + {item.name}
+                    <PencilLine size={15} /> Valor avulso
                   </button>
-                ))}
-              </div>
-            )}
+                </div>
 
-            {cart.length === 0 ? (
-              <p className="text-sm text-ink-faint border border-dashed border-line rounded-lg px-4 py-6 text-center">
-                Nenhum item ainda — digite acima ou use os mais usados.
-              </p>
-            ) : (
-              <ul className="divide-y divide-line-soft border-y border-line-soft">
-                {cart.map((l) => (
-                  <li key={l.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 text-sm">
-                    <span className="flex-1 min-w-[160px] text-ink font-medium">{l.name}</span>
-                    <div className="flex items-center gap-1 rounded-lg border border-line px-1">
-                      <button
-                        type="button"
-                        onClick={() => changeQuantity(l.key, -1)}
-                        className="w-7 h-7 rounded-md flex items-center justify-center text-ink-muted hover:bg-surface-soft"
-                        aria-label={`Diminuir quantidade de ${l.name}`}
-                      >
-                        <Minus size={12} />
-                      </button>
-                      <span className="w-6 text-center tabular">{l.quantity}</span>
-                      <button
-                        type="button"
-                        onClick={() => changeQuantity(l.key, 1)}
-                        disabled={l.maxStock !== undefined && l.quantity >= l.maxStock}
-                        className="w-7 h-7 rounded-md flex items-center justify-center text-ink-muted hover:bg-surface-soft disabled:opacity-40"
-                        aria-label={`Aumentar quantidade de ${l.name}`}
-                      >
-                        <Plus size={12} />
-                      </button>
+                {/* VALOR AVULSO — cobra algo que não está cadastrado
+                    (descrição + valor), sem precisar criar o serviço antes. */}
+                {showAvulso && (
+                  <div className="flex flex-col gap-2 rounded-xl border-2 border-dashed border-blue bg-blue-soft/40 p-3 sm:flex-row sm:items-center">
+                    <span className="shrink-0 px-1 text-[15px] font-bold text-blue-strong">Valor avulso</span>
+                    <input
+                      value={avulsoName}
+                      onChange={(e) => setAvulsoName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addAvulso();
+                        }
+                      }}
+                      autoFocus
+                      maxLength={120}
+                      placeholder="O que foi feito (ex: manutenção do aparelho)"
+                      aria-label="Descrição do valor avulso"
+                      className="input !h-12 min-w-0 flex-1 !text-[15px]"
+                    />
+                    <div className="relative sm:w-40">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[15px] text-ink-faint">R$</span>
+                      <input
+                        value={avulsoValue}
+                        onChange={(e) => setAvulsoValue(e.target.value.replace(/[^\d.,]/g, ""))}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addAvulso();
+                          }
+                        }}
+                        inputMode="decimal"
+                        placeholder="0,00"
+                        aria-label="Valor avulso em reais"
+                        className="input !h-12 !pl-10 !text-[16px] font-semibold tabular"
+                      />
                     </div>
-                    {l.needsPrice || l.unitPrice <= 0 ? (
-                      <label className="flex items-center gap-1 text-xs text-ink-faint">
-                        R$
-                        <input
-                          type="number"
-                          min={0}
-                          step="0.01"
-                          value={l.unitPrice || ""}
-                          onChange={(e) => updateUnitPrice(l.key, Number(e.target.value))}
-                          placeholder="0,00"
-                          aria-label={`Valor de ${l.name}`}
-                          className={`w-24 h-8 rounded-md border px-2 text-sm text-ink tabular ${
-                            l.unitPrice > 0 ? "border-line" : "border-warning bg-warning-soft"
-                          }`}
-                        />
-                      </label>
-                    ) : (
-                      <span className="w-24 text-ink-muted tabular">{currency(l.unitPrice)}</span>
-                    )}
-                    <span className="w-24 text-right font-medium text-ink tabular">
-                      {l.unitPrice > 0 ? currency(l.unitPrice * l.quantity) : "—"}
-                    </span>
                     <button
                       type="button"
-                      onClick={() => removeLine(l.key)}
-                      className="w-8 h-8 flex items-center justify-center rounded-md text-ink-faint hover:bg-danger-soft hover:text-danger"
-                      aria-label={`Remover ${l.name}`}
+                      onClick={addAvulso}
+                      disabled={!avulsoName.trim() || parseMoney(avulsoValue) <= 0}
+                      className="btn-primary !h-12 !px-5"
                     >
-                      <Trash2 size={14} />
+                      <Plus size={16} /> Adicionar
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+                  </div>
+                )}
+              </div>
+
+              {cart.length === 0 ? (
+                <p className="mx-4 mb-5 rounded-xl border border-dashed border-line px-4 py-10 text-center text-[15px] text-ink-faint sm:mx-5">
+                  Nenhum item ainda — digite acima, use os mais usados ou o valor avulso.
+                </p>
+              ) : (
+                <div>
+                  <div className="hidden grid-cols-[minmax(0,1fr)_120px_130px_40px] items-center gap-3 border-t border-line px-5 py-2.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-faint sm:grid">
+                    <span>Item</span>
+                    <span>Qtd</span>
+                    <span className="text-right">Valor</span>
+                    <span />
+                  </div>
+                  <ul>
+                    {cart.map((l) => (
+                      <li
+                        key={l.key}
+                        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t border-line px-4 py-4 sm:grid-cols-[minmax(0,1fr)_120px_130px_40px] sm:px-5"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-[16px] font-semibold text-ink">{l.name}</p>
+                          <p className="mt-0.5 text-[13px] text-ink-muted">
+                            {l.custom ? (
+                              <span className="font-medium text-blue">✎ Avulso</span>
+                            ) : l.type === "product" ? (
+                              `Produto${l.maxStock !== undefined ? ` · ${l.maxStock} no estoque` : ""}`
+                            ) : (
+                              "Serviço"
+                            )}
+                            {l.quantity > 1 && l.unitPrice > 0 ? ` · ${currency(l.unitPrice)} cada` : ""}
+                          </p>
+                        </div>
+                        <div className="flex w-fit items-center gap-1 rounded-lg border border-line bg-surface-soft px-1 max-sm:col-start-1 max-sm:row-start-2">
+                          <button
+                            type="button"
+                            onClick={() => changeQuantity(l.key, -1)}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:bg-surface"
+                            aria-label={`Diminuir quantidade de ${l.name}`}
+                          >
+                            <Minus size={14} />
+                          </button>
+                          <span className="w-6 text-center text-[15px] font-semibold tabular">{l.quantity}</span>
+                          <button
+                            type="button"
+                            onClick={() => changeQuantity(l.key, 1)}
+                            disabled={l.maxStock !== undefined && l.quantity >= l.maxStock}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:bg-surface disabled:opacity-40"
+                            aria-label={`Aumentar quantidade de ${l.name}`}
+                          >
+                            <Plus size={14} />
+                          </button>
+                        </div>
+                        <div className="text-right max-sm:col-start-2 max-sm:row-start-1">
+                          {l.needsPrice || l.unitPrice <= 0 ? (
+                            <label className="inline-flex items-center gap-1 text-[13px] text-ink-faint">
+                              R$
+                              <input
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                value={l.unitPrice || ""}
+                                onChange={(e) => updateUnitPrice(l.key, Number(e.target.value))}
+                                placeholder="0,00"
+                                aria-label={`Valor de ${l.name}`}
+                                className={`h-9 w-24 rounded-md border px-2 text-[15px] text-ink tabular ${
+                                  l.unitPrice > 0 ? "border-line" : "border-warning bg-warning-soft"
+                                }`}
+                              />
+                            </label>
+                          ) : (
+                            <span className="text-[16px] font-bold text-ink tabular">{currency(l.unitPrice * l.quantity)}</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeLine(l.key)}
+                          className="flex h-9 w-9 items-center justify-center justify-self-end rounded-md text-ink-faint hover:bg-danger-soft hover:text-danger max-sm:col-start-2 max-sm:row-start-2"
+                          aria-label={`Remover ${l.name}`}
+                        >
+                          <X size={17} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
           </div>
 
-          {/* 3 · PAGAMENTO */}
-          <div className="space-y-3">
+          {/* CAIXA — fixo ao lado no computador */}
+          <aside className="space-y-5 rounded-2xl border border-line bg-surface p-5 lg:sticky lg:top-4">
             <div className="flex items-center justify-between">
-              <p className={stepLabel}>3 · Pagamento</p>
-              {splits ? (
-                <button type="button" onClick={() => setSplits(null)} className="text-xs text-blue hover:underline">
+              <p className={stepLabel}>{flow === "saida" ? "Como foi pago?" : "Como vai pagar?"}</p>
+              {splits && (
+                <button type="button" onClick={() => setSplits(null)} className="text-sm text-blue hover:underline">
                   Usar uma forma só
-                </button>
-              ) : (
-                <button type="button" onClick={startSplit} className="inline-flex items-center gap-1 text-xs text-blue hover:underline">
-                  <Split size={12} /> Dividir em mais de uma
                 </button>
               )}
             </div>
 
-              {splits ? (
-                <div className="space-y-1.5">
-                  {splits.map((row, idx) => {
-                    const Icon = methodIcons[row.method] ?? Wallet;
-                    return (
-                      <div key={idx} className="flex items-center gap-1.5">
-                        <div className="relative flex-1">
-                          <Icon size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" />
-                          <select
-                            value={row.method}
-                            onChange={(e) => updateSplit(idx, { method: e.target.value as SplitRow["method"] })}
-                            className="input !pl-8"
-                          >
-                            {SPLIT_METHODS.map((m) => (
-                              <option key={m} value={m}>
-                                {methodLabels[m]}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <input
-                          inputMode="decimal"
-                          value={row.amount}
-                          onChange={(e) => updateSplit(idx, { amount: e.target.value.replace(/[^\d.,]/g, "") })}
-                          placeholder={splitRemaining > 0 ? splitRemaining.toFixed(2).replace(".", ",") : "0,00"}
-                          className="input w-24 tabular"
-                          aria-label={`Valor em ${methodLabels[row.method]}`}
-                        />
-                        {!row.amount && splitRemaining > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => updateSplit(idx, { amount: splitRemaining.toFixed(2).replace(".", ",") })}
-                            className="text-[12px] text-blue hover:underline w-14 shrink-0"
-                            title="Preencher com o que falta"
-                          >
-                            Restante
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSplits((prev) => (prev && prev.length > 2 ? prev.filter((_, i) => i !== idx) : prev))
-                            }
-                            disabled={splits.length <= 2}
-                            className="w-14 shrink-0 flex justify-center text-ink-faint hover:text-danger disabled:opacity-30"
-                            aria-label="Remover forma"
-                          >
-                            <X size={14} />
-                          </button>
-                        )}
+            {splits ? (
+              <div className="space-y-2">
+                {splits.map((row, idx) => {
+                  const Icon = methodIcons[row.method] ?? Wallet;
+                  return (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <Icon size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
+                        <select
+                          value={row.method}
+                          onChange={(e) => updateSplit(idx, { method: e.target.value as SplitRow["method"] })}
+                          className="input !pl-8"
+                        >
+                          {SPLIT_METHODS.map((m) => (
+                            <option key={m} value={m}>
+                              {methodLabels[m]}
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                    );
-                  })}
-                  <div className="flex items-center justify-between text-[12px]">
-                    {splits.length < 4 ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSplits((prev) => prev && [...prev, { method: "cartao_credito", amount: "" }])
-                        }
-                        className="text-blue hover:underline"
-                      >
-                        + Adicionar forma
-                      </button>
-                    ) : (
-                      <span />
-                    )}
-                    {cart.length > 0 && (
-                      <span
-                        className={`font-medium ${
-                          sameMoney(splitSum, total) ? "text-success" : splitRemaining > 0 ? "text-warning" : "text-danger"
-                        }`}
-                      >
-                        {sameMoney(splitSum, total)
-                          ? "✓ Valores conferem"
-                          : splitRemaining > 0
-                            ? `Falta ${currency(splitRemaining)}`
-                            : `Passou ${currency(-splitRemaining)}`}
-                      </span>
-                    )}
-                  </div>
+                      <input
+                        inputMode="decimal"
+                        value={row.amount}
+                        onChange={(e) => updateSplit(idx, { amount: e.target.value.replace(/[^\d.,]/g, "") })}
+                        placeholder={splitRemaining > 0 ? splitRemaining.toFixed(2).replace(".", ",") : "0,00"}
+                        className="input w-24 tabular"
+                        aria-label={`Valor em ${methodLabels[row.method]}`}
+                      />
+                      {!row.amount && splitRemaining > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => updateSplit(idx, { amount: splitRemaining.toFixed(2).replace(".", ",") })}
+                          className="w-16 shrink-0 text-[13px] text-blue hover:underline"
+                          title="Preencher com o que falta"
+                        >
+                          Restante
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setSplits((prev) => (prev && prev.length > 2 ? prev.filter((_, i) => i !== idx) : prev))}
+                          disabled={splits.length <= 2}
+                          className="flex w-16 shrink-0 justify-center text-ink-faint hover:text-danger disabled:opacity-30"
+                          aria-label="Remover forma"
+                        >
+                          <X size={15} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                <div className="flex items-center justify-between text-[13px]">
+                  {splits.length < 4 ? (
+                    <button
+                      type="button"
+                      onClick={() => setSplits((prev) => prev && [...prev, { method: "cartao_credito", amount: "" }])}
+                      className="text-blue hover:underline"
+                    >
+                      + Adicionar forma
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  {cart.length > 0 && (
+                    <span
+                      className={`font-medium ${
+                        sameMoney(splitSum, total) ? "text-success" : splitRemaining > 0 ? "text-warning" : "text-danger"
+                      }`}
+                    >
+                      {sameMoney(splitSum, total)
+                        ? "✓ Valores conferem"
+                        : splitRemaining > 0
+                          ? `Falta ${currency(splitRemaining)}`
+                          : `Passou ${currency(-splitRemaining)}`}
+                    </span>
+                  )}
                 </div>
-              ) : (
-              <div className="flex flex-wrap gap-2">
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2.5">
                 {CHECKOUT_METHODS.map((value) => {
                   const Icon = methodIcons[value] ?? Wallet;
                   const active = method === value;
@@ -807,180 +917,169 @@ export function VendaView({ patients }: { patients: PatientOption[] }) {
                       type="button"
                       onClick={() => setMethod(value)}
                       aria-pressed={active}
-                      className={`inline-flex items-center gap-2 h-11 px-4 rounded-full border text-sm font-medium transition-colors ${
-                        active ? "border-blue bg-blue-soft text-blue-strong" : "border-line text-ink-muted hover:bg-surface-soft"
+                      className={`flex h-[76px] flex-col items-center justify-center gap-1.5 rounded-xl border text-[15px] transition-colors ${
+                        active
+                          ? "border-2 border-blue bg-blue-soft font-bold text-blue-strong"
+                          : "border-line bg-surface-soft font-medium text-ink-muted hover:text-ink"
                       }`}
                     >
-                      <Icon size={15} />
+                      <Icon size={20} />
                       {methodShortLabels[value] ?? methodLabels[value]}
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  onClick={startSplit}
+                  className="flex h-[76px] flex-col items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-soft text-[15px] font-medium text-ink-muted hover:text-ink"
+                >
+                  <Split size={20} />
+                  Dividir
+                </button>
               </div>
-              )}
+            )}
 
-            <div className="flex flex-wrap items-center gap-3">
-              {/* Entrada x saída — "saída" (despesa) é exceção, fica discreta. */}
-              <div className="flex items-center gap-1 bg-surface-soft rounded-lg p-1 text-xs font-medium">
-                {(["entrada", "saida"] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setFlow(f)}
-                    aria-pressed={flow === f}
-                    className={`h-8 px-3 rounded-md transition-colors ${
-                      flow === f ? (f === "entrada" ? "bg-surface text-success shadow-sm" : "bg-surface text-warning shadow-sm") : "text-ink-muted"
-                    }`}
+            {!splits && method === "boleto" ? (
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-soft px-4 py-2">
+                <span className="text-[15px] text-ink-muted">Vencimento do boleto</span>
+                <input type="date" name="dueDate" className="input !h-10 !w-auto font-semibold" defaultValue={defaultDueDate()} min={todayISO()} />
+              </label>
+            ) : (
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface-soft p-1 text-[15px] font-medium">
+                {(["pago", "pendente"] as const).map((st) => (
+                  <label
+                    key={st}
+                    className="flex h-10 cursor-pointer items-center justify-center rounded-lg text-ink-muted has-[:checked]:bg-surface has-[:checked]:text-ink has-[:checked]:shadow-sm"
                   >
-                    {flowLabels[f]}
-                  </button>
+                    <input type="radio" name="status" value={st} defaultChecked={st === "pago"} className="sr-only" />
+                    {st === "pago" ? "Já pago" : "Pagar depois"}
+                  </label>
                 ))}
               </div>
-
-              {!splits && method === "boleto" ? (
-                <label className="flex items-center gap-2 text-xs text-ink-muted">
-                  Vencimento
-                  <input type="date" name="dueDate" className="input !h-9 !w-auto" defaultValue={defaultDueDate()} min={todayISO()} />
-                </label>
-              ) : (
-                <div className="flex items-center gap-1 bg-surface-soft rounded-lg p-1 text-xs font-medium">
-                  {(["pago", "pendente"] as const).map((st) => (
-                    <label
-                      key={st}
-                      className="h-8 px-3 rounded-md flex items-center cursor-pointer text-ink-muted has-[:checked]:bg-surface has-[:checked]:text-ink has-[:checked]:shadow-sm"
-                    >
-                      <input type="radio" name="status" value={st} defaultChecked={st === "pago"} className="sr-only" />
-                      {st === "pago" ? "Já pago" : "Pagar depois"}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
+            )}
 
             {cashPart > 0 && flow === "entrada" && (
-              <label className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                Dinheiro recebido{splits ? ` (dos ${currency(cashPart)})` : ""}
+              <label className="flex items-center justify-between gap-3 text-[15px] text-ink-muted">
+                <span>
+                  Dinheiro recebido{splits ? ` (dos ${currency(cashPart)})` : ""}
+                  <span className="block text-[13px] text-ink-faint">pra calcular o troco</span>
+                </span>
                 <input
                   inputMode="decimal"
                   value={cashReceived}
                   onChange={(e) => setCashReceived(e.target.value.replace(/[^\d.,]/g, ""))}
                   placeholder="0,00"
-                  className="input !h-9 !w-32 tabular"
+                  className="input !h-10 !w-32 text-right tabular"
                 />
-                <span className="text-ink-faint">pra calcular o troco</span>
               </label>
             )}
-          </div>
-        </section>
 
-        {/* RESUMO — fixo ao lado no computador */}
-        <aside className="bg-surface rounded-xl shadow-sm shadow-ink/[0.02] p-5 space-y-3 lg:sticky lg:top-4">
-          <h2 className="font-semibold text-ink">Resumo</h2>
-          <div className="space-y-1.5 text-sm">
-            <div className="flex justify-between text-ink-muted">
-              <span>Subtotal</span>
-              <span className="tabular">{currency(subtotal)}</span>
-            </div>
-            {showDiscount || discountInput ? (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-ink-muted">Desconto</span>
-                  <div className="flex items-center gap-1">
-                    <input
-                      inputMode="decimal"
-                      value={discountInput}
-                      onChange={(e) => setDiscountInput(e.target.value.replace(/[^\d.,]/g, ""))}
-                      placeholder="0"
-                      autoFocus={showDiscount && !discountInput}
-                      aria-label="Desconto"
-                      className="input !h-8 !w-20 tabular text-right"
-                    />
-                    <div className="flex items-center bg-surface-soft rounded-md p-0.5 text-xs font-medium">
-                      {(["valor", "percent"] as const).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setDiscountMode(m)}
-                          className={`w-8 h-7 rounded ${discountMode === m ? "bg-surface text-ink shadow-sm" : "text-ink-muted"}`}
-                        >
-                          {m === "valor" ? "R$" : "%"}
-                        </button>
-                      ))}
+            <div className="space-y-2 border-t border-line pt-4 text-[15px]">
+              <div className="flex justify-between text-ink-muted">
+                <span>Subtotal</span>
+                <span className="font-medium text-ink tabular">{currency(subtotal)}</span>
+              </div>
+              {showDiscount || discountInput ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ink-muted">Desconto</span>
+                    <div className="flex items-center gap-1">
+                      <input
+                        inputMode="decimal"
+                        value={discountInput}
+                        onChange={(e) => setDiscountInput(e.target.value.replace(/[^\d.,]/g, ""))}
+                        placeholder="0"
+                        autoFocus={showDiscount && !discountInput}
+                        aria-label="Desconto"
+                        className="input !h-9 !w-20 text-right tabular"
+                      />
+                      <div className="flex items-center rounded-md bg-surface-soft p-0.5 text-[13px] font-medium">
+                        {(["valor", "percent"] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setDiscountMode(m)}
+                            className={`h-8 w-9 rounded ${discountMode === m ? "bg-surface text-ink shadow-sm" : "text-ink-muted"}`}
+                          >
+                            {m === "valor" ? "R$" : "%"}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
+                  {discount > 0 && (
+                    <div className="flex justify-end text-success">
+                      <span className="tabular">− {currency(discount)}</span>
+                    </div>
+                  )}
                 </div>
-                {discount > 0 && (
-                  <div className="flex justify-between text-success">
-                    <span />
-                    <span className="tabular">− {currency(discount)}</span>
-                  </div>
-                )}
+              ) : (
+                <div className="flex justify-between text-ink-muted">
+                  <span>Desconto</span>
+                  <button type="button" onClick={() => setShowDiscount(true)} className="text-blue hover:underline">
+                    + adicionar
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-[16px] text-ink-muted">Total</span>
+                <span className="font-display text-[38px] font-bold leading-none text-ink tabular">{currency(total)}</span>
               </div>
-            ) : (
-              <div className="flex justify-between text-ink-muted">
-                <span>Desconto</span>
-                <button type="button" onClick={() => setShowDiscount(true)} className="text-xs text-blue hover:underline">
-                  + adicionar
-                </button>
+              {cashPart > 0 && flow === "entrada" && received > 0 && cart.length > 0 && (
+                <div className={`mt-2 flex justify-between text-[15px] font-semibold ${received >= cashPart ? "text-blue-strong" : "text-danger"}`}>
+                  <span>{received >= cashPart ? "Troco" : "Falta em dinheiro"}</span>
+                  <span className="tabular">{currency(Math.abs(received - cashPart))}</span>
+                </div>
+              )}
+            </div>
+
+            {isBoletoEmission && cart.length > 0 && (
+              <p className={`text-[13px] ${boletoProblem ? "text-warning" : "text-ink-muted"}`}>
+                {boletoProblem ?? (
+                  <>
+                    O boleto sai na hora, com Pix junto. A venda vira <b className="text-success">Pago</b> sozinha quando o paciente pagar.
+                  </>
+                )}
+              </p>
+            )}
+            {hasZeroPrice && cart.length > 0 && (
+              <p className="text-[13px] text-warning">
+                Defina o valor de: {cart.filter((l) => l.unitPrice <= 0).map((l) => l.name).join(", ")}.
+              </p>
+            )}
+
+            {error && <p className="text-sm text-danger">{error}</p>}
+            {successMsg && <p className="text-[15px] font-medium text-success">{successMsg}</p>}
+
+            {lastBoleto && (
+              <div className="space-y-2 rounded-xl bg-success-soft p-3 text-sm">
+                <p className="font-medium text-success">Venda registrada e boleto emitido.</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <BoletoActions url={lastBoleto.url} barcode={lastBoleto.barcode} />
+                  <WhatsAppLink
+                    phone={lastBoleto.phone}
+                    label="Enviar no WhatsApp"
+                    className="!px-2.5 !py-1.5 !text-xs !rounded-md"
+                    message={boletoWhatsAppMessage(lastBoleto.patientName, [lastBoleto])}
+                  />
+                </div>
               </div>
             )}
-            <div className="flex justify-between text-ink-muted">
-              <span>Forma</span>
-              <span className="text-ink">
-                {splits ? splits.map((r) => methodShortLabels[r.method] ?? methodLabels[r.method]).join(" + ") : methodLabels[method]}
-              </span>
-            </div>
-          </div>
 
-          <div className="border-t border-line pt-3 flex items-baseline justify-between">
-            <span className="text-ink-muted">Total</span>
-            <span className="font-display text-2xl font-semibold text-ink tabular">{currency(total)}</span>
-          </div>
-          {cashPart > 0 && flow === "entrada" && received > 0 && cart.length > 0 && (
-            <div className={`flex justify-between text-sm font-medium ${received >= cashPart ? "text-blue-strong" : "text-danger"}`}>
-              <span>{received >= cashPart ? "Troco" : "Falta em dinheiro"}</span>
-              <span className="tabular">{currency(Math.abs(received - cashPart))}</span>
-            </div>
-          )}
-
-          {isBoletoEmission && cart.length > 0 && (
-            <p className={`text-xs ${boletoProblem ? "text-warning" : "text-ink-faint"}`}>
-              {boletoProblem ??
-                "O boleto é emitido na hora (com Pix junto) e a venda fica Pendente até o paciente pagar — aí vira Pago sozinha."}
-            </p>
-          )}
-          {hasZeroPrice && cart.length > 0 && (
-            <p className="text-xs text-warning">
-              Defina o valor de: {cart.filter((l) => l.unitPrice <= 0).map((l) => l.name).join(", ")}.
-            </p>
-          )}
-
-          {error && <p className="text-sm text-danger">{error}</p>}
-          {successMsg && <p className="text-sm font-medium text-success">{successMsg}</p>}
-
-          {lastBoleto && (
-            <div className="rounded-lg bg-success-soft p-3 space-y-2 text-sm">
-              <p className="font-medium text-success">Venda registrada e boleto emitido.</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <BoletoActions url={lastBoleto.url} barcode={lastBoleto.barcode} />
-                <WhatsAppLink
-                  phone={lastBoleto.phone}
-                  label="Enviar no WhatsApp"
-                  className="!px-2.5 !py-1.5 !text-xs !rounded-md"
-                  message={boletoWhatsAppMessage(lastBoleto.patientName, [lastBoleto])}
-                />
-              </div>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting || cart.length === 0 || hasZeroPrice || (isBoletoEmission && !!boletoProblem) || !splitOk}
-            className="w-full btn-primary !h-12"
-          >
-            {submitting ? "Finalizando..." : cart.length > 0 ? `Finalizar venda · ${currency(total)}` : "Finalizar venda"}
-          </button>
-        </aside>
+            <button
+              type="submit"
+              disabled={submitting || cart.length === 0 || hasZeroPrice || (isBoletoEmission && !!boletoProblem) || !splitOk}
+              className="btn-primary !h-16 w-full !text-[18px] !font-bold"
+            >
+              {submitting
+                ? "Finalizando..."
+                : `${flow === "saida" ? "Registrar saída" : "Finalizar venda"}${cart.length > 0 ? ` · ${currency(total)}` : ""}`}
+            </button>
+          </aside>
+        </div>
       </form>
 
       {detailEntry && (
@@ -1296,22 +1395,25 @@ function PatientPicker({
 
   if (selected) {
     return (
-      <div className="input flex items-center gap-2">
-        <PatientAvatar name={selected.name} size={22} />
-        <span className="min-w-0 flex-1 truncate text-ink">
-          {selected.name}
-          {selected.phone && <span className="ml-2 text-[13px] text-ink-faint">{selected.phone}</span>}
-        </span>
-        {warnNoCpf && !selected.hasCpf && (
-          <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-warning-soft text-warning">sem CPF</span>
-        )}
+      <div className="flex items-center gap-3.5">
+        <PatientAvatar name={selected.name} size={46} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[18px] font-semibold text-ink">{selected.name}</p>
+          <p className="mt-0.5 text-[14px] text-ink-muted">
+            {selected.phone && <span>{selected.phone} · </span>}
+            {selected.hasCpf ? (
+              <span className="text-success">✓ CPF cadastrado</span>
+            ) : (
+              <span className={warnNoCpf ? "font-medium text-warning" : "text-ink-faint"}>sem CPF{warnNoCpf ? " — precisa pra boleto" : ""}</span>
+            )}
+          </p>
+        </div>
         <button
           type="button"
           onClick={() => onChange("")}
-          className="rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-surface-soft hover:text-ink"
-          aria-label="Trocar paciente"
+          className="h-10 shrink-0 rounded-full border border-line px-4 text-sm font-medium text-ink hover:bg-surface-soft"
         >
-          Trocar
+          Trocar paciente
         </button>
       </div>
     );
